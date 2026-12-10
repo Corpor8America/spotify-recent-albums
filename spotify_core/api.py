@@ -2,7 +2,9 @@
 
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 
 import requests
@@ -12,11 +14,66 @@ from .logging import log
 
 LONG_WAIT_THRESHOLD_SECONDS = 300
 QUOTA_EXCEEDED_REASON = "QUOTA_EXCEEDED"
-QUOTA_FALLBACK_RETRY_SECONDS = 3600
+# Quota responses normally carry Retry-After. If a proxy strips it, block for
+# a full day rather than hammering an account-wide budget that is already
+# exhausted -- observed quota cooldowns are measured in hours, not seconds.
+QUOTA_FALLBACK_RETRY_SECONDS = 24 * 60 * 60
 MAX_REQUESTS_PER_MINUTE = 120
 DEFAULT_MIN_REQUEST_INTERVAL_SECONDS = float(os.environ.get("MIN_REQUEST_INTERVAL", "10"))
 
 _ID_SEGMENT = re.compile(r"/[A-Za-z0-9]{15,}(?=/|$)")
+
+_USAGE_STATE = threading.local()
+
+
+class ApiUsage:
+    """Spotify traffic counters for one thread (typically one scan).
+
+    ``quota_units`` estimates the quota cost: Spotify counts one unit per
+    catalog item for endpoints that fetch several items by ID, and one unit
+    for every other request.
+    """
+
+    __slots__ = ("requests", "quota_units", "rate_limited", "quota_exceeded")
+
+    def __init__(self):
+        self.requests = 0
+        self.quota_units = 0
+        self.rate_limited = 0
+        self.quota_exceeded = 0
+
+
+@contextmanager
+def measure_api_usage(usage=None):
+    """Track Spotify requests made by the current thread inside the block."""
+    usage = usage if usage is not None else ApiUsage()
+    previous = getattr(_USAGE_STATE, "current", None)
+    _USAGE_STATE.current = usage
+    try:
+        yield usage
+    finally:
+        _USAGE_STATE.current = previous
+
+
+def current_api_usage():
+    return getattr(_USAGE_STATE, "current", None)
+
+
+def quota_units_for(url, params=None):
+    """Estimate the quota units charged for one request.
+
+    Spotify counts one unit per item for catalog endpoints that accept
+    several IDs (``?ids=a,b,c``); every other request counts once.
+    """
+    ids = (params or {}).get("ids")
+    if isinstance(ids, (list, tuple)):
+        items = [item for item in ids if str(item).strip()]
+    elif ids:
+        items = [item for item in str(ids).split(",") if item.strip()]
+    else:
+        items = []
+    return max(1, len(items))
+
 
 # Rate-limit categories the scan needs, so it can skip a phase it already
 # knows is blocked instead of starting it and stopping on the first request.
@@ -122,6 +179,10 @@ def spotify_request(ctx, method, token, url, state, params=None, json_data=None,
         ctx.store.save_state(state)
 
     ctx.rate_limiter.wait_if_needed(f"{method} {url.split('?')[0]}")
+    usage = current_api_usage()
+    if usage is not None:
+        usage.requests += 1
+        usage.quota_units += quota_units_for(url, params)
     headers = {"Authorization": f"Bearer {token}"}
     if json_data is not None:
         headers["Content-Type"] = "application/json"
@@ -129,6 +190,8 @@ def spotify_request(ctx, method, token, url, state, params=None, json_data=None,
                             timeout=(5, 30))
 
     if resp.status_code == 429:
+        if usage is not None:
+            usage.rate_limited += 1
         retry_after = retry_after_seconds(resp)
         reason = response_reason(resp)
 
@@ -136,6 +199,8 @@ def spotify_request(ctx, method, token, url, state, params=None, json_data=None,
         # Block the category immediately so the rest of the scan can skip it
         # instead of making the same doomed request repeatedly.
         if reason == QUOTA_EXCEEDED_REASON:
+            if usage is not None:
+                usage.quota_exceeded += 1
             retry_after = retry_after if retry_after is not None else QUOTA_FALLBACK_RETRY_SECONDS
             retry_until = int(time.time()) + max(retry_after, 1)
             state.rate_limits[category] = retry_until

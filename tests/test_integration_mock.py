@@ -175,6 +175,10 @@ class RunScanAgainstMockServerTests(MockServerTestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["blocked_categories"], [])
 
+        logs = "\n".join(core.get_recent_logs())
+        self.assertIn("Spotify requests:", logs)
+        self.assertNotIn("Spotify requests: 0", logs)
+
         state = core.load_state()
         self.assertGreater(len(state.known_albums), 0)
         added = [a for a in state.known_albums.values() if a.added_to_playlist]

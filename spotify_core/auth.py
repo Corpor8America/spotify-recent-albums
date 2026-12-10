@@ -71,16 +71,16 @@ def get_access_token(ctx, client_id, client_secret, refresh_token):
     }, timeout=(5, 30))
 
     if resp.status_code >= 400:
-        error, description = _oauth_error(resp)
+        error, _description = _oauth_error(resp)
         if error == "invalid_grant":
             clear_refresh_token(ctx)
-            detail = f" ({description})" if description else ""
+            # Log a fixed message: never echo the token endpoint's error body.
             message = (
                 "Spotify authorization expired or was revoked. "
                 "Reconnect your Spotify account to continue."
             )
-            log(f"{message}{detail}")
-            raise ReauthenticationRequired(f"{message}{detail}")
+            log(message)
+            raise ReauthenticationRequired(message)
         try:
             resp.raise_for_status()
         except requests.HTTPError as e:

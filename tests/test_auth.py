@@ -93,6 +93,8 @@ class RefreshTokenErrorTests(ContextTestCase):
             core.get_access_token("client-id", "client-secret", "expired-token")
 
         self.assertIn("Reconnect", str(raised.exception))
+        self.assertNotIn("Refresh token expired", str(raised.exception))
+        self.assertNotIn("Refresh token expired", "\n".join(core.get_recent_logs()))
         self.assertFalse(self.ctx.store.token_file.exists())
         self.assertFalse(core.is_connected())
 

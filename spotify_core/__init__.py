@@ -28,11 +28,16 @@ from .api import (
     endpoint_category,
 )
 from .auth import (
+    REFRESH_TOKEN_LIFETIME_DAYS,
+    REFRESH_TOKEN_WARNING_DAYS,
+    disconnect,
     exchange_code_for_token,
     get_access_token,
     get_auth_url,
     is_connected,
     load_refresh_token,
+    refresh_token_expires_at,
+    refresh_token_expiring_soon,
     save_refresh_token,
 )
 from .config import (
@@ -49,7 +54,9 @@ from .errors import (
     ConfigError,
     LongRateLimitBlock,
     NotFoundError,
+    QuotaExceededError,
     RateLimitError,
+    ReauthenticationRequired,
     SpotifyAPIError,
     SpotifyCoreError,
 )
@@ -91,7 +98,8 @@ from .state import clear_expired_rate_limits, load_state, save_state, update_sta
 __all__ = [
     "Album", "Artist", "ScanProgress", "State", "AppContext",
     "SpotifyCoreError", "RateLimitError", "LongRateLimitBlock",
-    "SpotifyAPIError", "AuthError", "ConfigError", "NotFoundError",
+    "QuotaExceededError", "SpotifyAPIError", "AuthError",
+    "ReauthenticationRequired", "ConfigError", "NotFoundError",
     "RateLimiter", "run_lock", "reorder_lock",
     "get_context", "set_context", "configure_logging",
 ]
@@ -133,7 +141,11 @@ get_auth_url = _bind(auth, "get_auth_url")
 exchange_code_for_token = _bind(auth, "exchange_code_for_token")
 get_access_token = _bind(auth, "get_access_token")
 save_refresh_token = _bind(auth, "save_refresh_token")
+clear_refresh_token = _bind(auth, "clear_refresh_token")
+disconnect = _bind(auth, "disconnect")
 load_refresh_token = _bind(auth, "load_refresh_token")
+refresh_token_expires_at = _bind(auth, "refresh_token_expires_at")
+refresh_token_expiring_soon = _bind(auth, "refresh_token_expiring_soon")
 is_connected = _bind(auth, "is_connected")
 
 spotify_request = _bind(api, "spotify_request")

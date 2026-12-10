@@ -28,6 +28,18 @@
       <span class="material-symbols-outlined" style="font-size: 16px;">monitoring</span>
       <span><a href="{{ url_for('artists_list') }}">{{ artists_tracked }} artist(s) tracked</a> &middot; {{ known_albums_count }} album(s) known</span>
     </p>
+
+    {% if reauth_warning %}
+    <p style="margin-bottom: 1rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+      <span class="badge warn">
+        <span class="material-symbols-outlined" style="font-size: 16px;">warning</span> Spotify authorization
+      </span>
+      <span class="muted">{{ reauth_warning }}</span>
+      <a class="btn small" href="{{ url_for('login') }}">
+        <span class="material-symbols-outlined" style="font-size: 16px;">link</span> Reconnect
+      </a>
+    </p>
+    {% endif %}
     
     <div class="button-row">
       <form method="post" action="{{ url_for('run_now') }}" style="display:inline">

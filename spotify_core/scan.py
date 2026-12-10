@@ -19,6 +19,7 @@ from .api import (
 )
 from .artists import get_artist_albums, get_due_artists, get_followed_artists
 from .auth import get_access_token, load_refresh_token
+from .errors import ReauthenticationRequired
 from .config import CHECK_INTERVAL_DAYS, DEFAULT_DAYS_LOOKBACK, get_version, load_config
 from .filters import (
     is_auto_excluded,
@@ -270,7 +271,11 @@ def _authenticate(ctx, cfg):
     if not client_id or not client_secret or not refresh_token:
         log("Not connected to Spotify yet -- visit /login first.")
         return None
-    return get_access_token(ctx, client_id, client_secret, refresh_token)
+    try:
+        return get_access_token(ctx, client_id, client_secret, refresh_token)
+    except ReauthenticationRequired as e:
+        log(f"{e} Visit /login to reconnect.")
+        return None
 
 
 def _fetch_followed_artists(ctx, token, state, blocked_categories):

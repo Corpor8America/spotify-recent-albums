@@ -1,7 +1,7 @@
 import json
 import time
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import spotify_core as core
@@ -63,6 +63,21 @@ class AppRoutesTests(ContextTestCase):
         response = self.client.get("/")
         self.assertIn(b"Connected", response.data)
 
+    def test_dashboard_shows_reauth_warning_near_token_expiry(self):
+        saved_at = datetime.now(timezone.utc) - timedelta(days=170)
+        self.ctx.store.token_file.write_text(json.dumps({
+            "refresh_token": "token",
+            "saved_at": saved_at.isoformat(),
+        }))
+        response = self.client.get("/")
+        self.assertIn(b"Spotify authorization", response.data)
+        self.assertIn(b"Reconnect", response.data)
+
+    def test_dashboard_does_not_warn_about_fresh_token(self):
+        self.write_token()
+        response = self.client.get("/")
+        self.assertNotIn(b"Reconnect", response.data)
+
     def test_dashboard_shows_upcoming_when_future_albums_exist(self):
         future_date = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
         core.save_state(State(known_albums={
@@ -98,6 +113,22 @@ class AppRoutesTests(ContextTestCase):
             "public_base_url": "http://127.0.0.1:8081",
         }, follow_redirects=False)
         self.assertEqual(response.status_code, 302)
+
+    def test_disconnect_clears_token_state_and_playlist_target(self):
+        self.write_token()
+        self.write_config({"spotify_playlist_id": "playlist1234567890"})
+        core.save_state(State(known_albums={
+            "a1": full_album("a1", "Local Album", "2026-07-01"),
+        }))
+
+        response = self.client.post("/disconnect", follow_redirects=False)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(self.ctx.store.token_file.exists())
+        self.assertFalse(core.is_connected())
+        self.assertEqual(core.load_state().known_albums, {})
+        self.assertEqual(core.load_config()["spotify_playlist_id"], "")
+        self.assertIn(b"Not connected", self.client.get("/").data)
 
     # --- create playlist -----------------------------------------------------
 

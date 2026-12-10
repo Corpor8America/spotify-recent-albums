@@ -77,6 +77,12 @@ Open `http://127.0.0.1:8081`. The app's host port can be changed with `APP_PORT`
 
 Spotify requires an exact redirect URI match. For local HTTP access, use `127.0.0.1`; for a LAN address in production, use the HTTPS URL served by Caddy.
 
+### Reconnect and disconnect
+
+Spotify refresh tokens expire six months after the original authorization. The dashboard warns when the stored authorization is nearing expiry and, if Spotify rejects an expired or revoked token, the app clears it and asks you to reconnect. Choose **Reconnect** on the dashboard to run the Spotify authorization flow again.
+
+To remove the connection, use **Disconnect Spotify** in Settings. This deletes the stored refresh token, tracked artist and album state, and playlist target from the app. It does not delete the Spotify playlist itself. If `SPOTIFY_REFRESH_TOKEN` is set in the environment, remove it from the deployment configuration as well.
+
 ## Configure scanning
 
 The Settings page controls the scan and synchronization behavior:

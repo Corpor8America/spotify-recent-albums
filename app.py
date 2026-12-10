@@ -168,9 +168,27 @@ def create_app():
         if core.clear_expired_rate_limits(state):
             core.save_state(state)
         c = cfg()
+        now = datetime.now(timezone.utc)
+        refresh_token_expires_at = core.refresh_token_expires_at()
+        reauth_warning = None
+        if refresh_token_expires_at is not None:
+            days_left = (refresh_token_expires_at - now).days
+            if days_left <= core.REFRESH_TOKEN_WARNING_DAYS:
+                if days_left < 0:
+                    reauth_warning = (
+                        "Spotify authorization has expired. "
+                        "Reconnect your Spotify account to resume scans."
+                    )
+                else:
+                    reauth_warning = (
+                        f"Spotify authorization expires around "
+                        f"{refresh_token_expires_at.astimezone().date().isoformat()} "
+                        f"({days_left} day(s) left). Reconnect to avoid an interruption."
+                    )
         return render_template(
             "dashboard.html",
             connected=core.is_connected(),
+            reauth_warning=reauth_warning,
             playlist_id=c["spotify_playlist_id"],
             report_albums=core.get_report_albums(state, c["days_lookback"]),
             excluded_albums=core.get_excluded_albums(state, c["days_lookback"]),
@@ -186,7 +204,7 @@ def create_app():
             scan_running=core.run_lock.locked(),
             reorder_running=core.reorder_lock.locked(),
             promote_statuses=playlists.promote_statuses(),
-            now=datetime.now(timezone.utc),
+            now=now,
             version=core.get_version(),
         )
 
@@ -244,6 +262,23 @@ def create_app():
         token_data = core.exchange_code_for_token(client_id, client_secret, code, redirect_uri())
         core.save_refresh_token(token_data["refresh_token"])
         core.log("Connected to Spotify via OAuth.")
+        return redirect(url_for("dashboard"))
+
+    @app.route("/disconnect", methods=["POST"])
+    def disconnect_spotify():
+        """Remove the Spotify connection and delete locally stored Spotify data.
+
+        Disconnecting must not delete the user's Spotify playlist; it only
+        clears the app's copy of the connection, scan state, and playlist
+        target so a reconnect starts clean.
+        """
+        core.cancel_scan()
+        core.disconnect()
+        core.save_state(core.State())
+        c = cfg()
+        c["spotify_playlist_id"] = ""
+        core.save_config(c)
+        core.log("Disconnected Spotify and deleted locally stored Spotify data.")
         return redirect(url_for("dashboard"))
 
     # --- Scan actions ------------------------------------------------------------

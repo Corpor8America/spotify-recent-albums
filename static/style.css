@@ -322,6 +322,16 @@ header h1 .home-link:hover {
   background-color: var(--md-sys-color-surface-container-highest);
 }
 
+.btn.danger {
+  background-color: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.btn.danger:hover {
+  background-color: var(--md-sys-color-error);
+  color: var(--md-sys-color-on-error);
+}
+
 .btn.small {
   padding: 0.4rem 1rem;
   font-size: 0.8rem;

@@ -7,10 +7,12 @@ from datetime import datetime
 
 import requests
 
-from .errors import RateLimitError, SpotifyAPIError
+from .errors import QuotaExceededError, RateLimitError, SpotifyAPIError
 from .logging import log
 
 LONG_WAIT_THRESHOLD_SECONDS = 300
+QUOTA_EXCEEDED_REASON = "QUOTA_EXCEEDED"
+QUOTA_FALLBACK_RETRY_SECONDS = 3600
 MAX_REQUESTS_PER_MINUTE = 120
 DEFAULT_MIN_REQUEST_INTERVAL_SECONDS = float(os.environ.get("MIN_REQUEST_INTERVAL", "10"))
 
@@ -77,6 +79,39 @@ def is_non_retryable_spotify_error(resp):
     return "invalid limit" in body or "invalid offset" in body or "invalid market" in body
 
 
+def response_reason(resp):
+    """Return the machine-readable reason from a Spotify error body.
+
+    Spotify's quota errors include ``"reason": "QUOTA_EXCEEDED"`` at the
+    top level. Some error shapes nest the reason under ``error``; accept
+    both so callers don't mistake a quota lockout for a short rate limit.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    reason = body.get("reason")
+    if reason:
+        return reason
+    error = body.get("error")
+    if isinstance(error, dict):
+        return error.get("reason")
+    return None
+
+
+def retry_after_seconds(resp):
+    """Parse Spotify's integer ``Retry-After`` header, if present."""
+    raw = resp.headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return None
+
+
 def spotify_request(ctx, method, token, url, state, params=None, json_data=None, retries=5, backoff=1):
     category = endpoint_category(method, url, ctx.spotify_api_base)
     blocked_ts = state.rate_limits.get(category)
@@ -94,14 +129,30 @@ def spotify_request(ctx, method, token, url, state, params=None, json_data=None,
                             timeout=(5, 30))
 
     if resp.status_code == 429:
-        retry_after_raw = resp.headers.get("Retry-After", str(backoff))
-        retry_after = int(retry_after_raw)
+        retry_after = retry_after_seconds(resp)
+        reason = response_reason(resp)
+
+        # A quota lockout will not clear through short exponential backoff.
+        # Block the category immediately so the rest of the scan can skip it
+        # instead of making the same doomed request repeatedly.
+        if reason == QUOTA_EXCEEDED_REASON:
+            retry_after = retry_after if retry_after is not None else QUOTA_FALLBACK_RETRY_SECONDS
+            retry_until = int(time.time()) + max(retry_after, 1)
+            state.rate_limits[category] = retry_until
+            ctx.store.save_state(state)
+            log(f"  Spotify quota exceeded on {method} {url} (category: {category}); "
+                f"blocked for {retry_after}s until "
+                f"{datetime.fromtimestamp(retry_until).astimezone().isoformat()}.")
+            raise QuotaExceededError(category, retry_until, reason)
+
+        if retry_after is None:
+            retry_after = backoff
         if retry_after > LONG_WAIT_THRESHOLD_SECONDS:
             retry_until = int(time.time()) + retry_after
             state.rate_limits[category] = retry_until
             ctx.store.save_state(state)
             log(f"  Rate limited on {method} {url} (category: {category}); "
-                f"Retry-After={retry_after_raw!r}; blocked for {retry_after}s "
+                f"blocked for {retry_after}s "
                 f"until {datetime.fromtimestamp(retry_until).astimezone().isoformat()}.")
             raise RateLimitError(category, retry_until)
         if retries <= 0:

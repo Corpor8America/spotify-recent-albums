@@ -107,6 +107,16 @@ class AppRoutesTests(ContextTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Settings", response.data)
 
+    def test_settings_does_not_recommend_google_app_passwords(self):
+        response = self.client.get("/settings")
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertNotIn("Gmail app password", page)
+        self.assertNotIn("support.google.com/accounts/answer/185833", page)
+        self.assertIn("Sign in with Google", page)
+        self.assertIn("SMTP relay or provider", page)
+        self.assertIn("Do not use your regular Google password.", page)
+
     def test_settings_post_redirects(self):
         response = self.client.post("/settings", data={
             "spotify_client_id": "new_id",

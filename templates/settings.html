@@ -150,9 +150,13 @@
           <input type="text" id="smtp_username" name="smtp_username" value="{{ config.smtp_username }}" placeholder="your Gmail address">
         </div>
         <div class="form-field">
-          <label for="smtp_password">SMTP password / Gmail app password</label>
+          <label for="smtp_password">SMTP password</label>
           <input type="password" id="smtp_password" name="smtp_password" value="{{ config.smtp_password }}" autocomplete="new-password">
-          <span class="helper-text">For Gmail, use an <a href="https://support.google.com/accounts/answer/185833" target="_blank" style="display:inline-flex;align-items:center;gap:0.15rem;">App Password <span class="material-symbols-outlined" style="font-size: 14px;">open_in_new</span></a> (not your normal password).</span>
+          <span class="helper-text">
+            Google recommends Sign in with Google for supported apps instead of app passwords.
+            This app uses SMTP credentials; use an SMTP relay or provider for Gmail.
+            Do not use your regular Google password.
+          </span>
         </div>
       </div>
 

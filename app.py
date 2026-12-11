@@ -122,6 +122,7 @@ def _format_last_checked(iso_str):
 
 def create_app():
     """Application factory: builds the Flask app and starts the scheduler."""
+    core.configure_logging()
     app = Flask(__name__)
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.secret_key = cfg()["flask_secret_key"]
@@ -228,9 +229,13 @@ def create_app():
     def activity_download():
         if not core.is_configured():
             return redirect(url_for("settings"))
-        logs = core.get_recent_logs()
-        body = "\n".join(logs)
-        if body:
+        # Prefer the on-disk log: it survives restarts and includes records
+        # from before this process started. Fall back to the in-memory ring
+        # buffer when file logging is disabled or unreadable.
+        body = core.get_persisted_logs()
+        if body is None:
+            body = "\n".join(core.get_recent_logs())
+        if body and not body.endswith("\n"):
             body += "\n"
         return Response(
             body,

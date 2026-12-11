@@ -19,7 +19,7 @@ A self-hosted web application that keeps a Spotify playlist up to date with rece
 - Docker Engine and the Docker Compose plugin.
 - A Spotify account.
 - A Spotify application created in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) with a client ID and client secret.
-- A reachable URL for the app that matches the Spotify redirect URI. The production Compose deployment exposes the app's HTTP port on port 8080.
+- An HTTPS URL for the app that matches the Spotify redirect URI. Spotify requires HTTPS for non-loopback redirect URIs, and this deployment exposes only HTTP, so you must provide HTTPS termination yourself (for example with a reverse proxy or tunnel).
 
 ## Install and run
 
@@ -37,6 +37,8 @@ The production Compose file pulls the published container image and exposes the 
 3. Open `http://<your-host-or-LAN-IP>:8080`.
 
 The app listens on port 8080 inside the container. The Compose file publishes it on host port 8080 by default; set `APP_PORT` to use a different host port. Application data is stored in the `spotify_data` named Docker volume.
+
+This deployment does not provide TLS. Spotify only accepts HTTPS redirect URIs for non-loopback addresses, so you must implement HTTPS yourself before connecting Spotify, for example by placing the app behind a reverse proxy or tunnel.
 
 ### Local deployment
 
@@ -62,14 +64,14 @@ Open `http://127.0.0.1:8081`. The app's host port can be changed with `APP_PORT`
 
 1. In the Spotify Developer Dashboard, create an application and copy its **Client ID** and **Client Secret**.
 2. Add the app's callback URL as a **Redirect URI** in the Spotify application settings. It must exactly match the app's public base URL followed by `/callback`.
-   - Production: `http://<your-host-or-LAN-IP>:8080/callback`
+   - Production: `https://<your-https-domain>/callback`
    - Local: `http://127.0.0.1:8081/callback`
 3. Open the app's **Settings** page at `/settings`.
 4. Enter the Client ID and Client Secret. Set the public base URL to the URL you use to access the app if the displayed default is not correct.
 5. Optionally enter a Spotify Playlist ID. You can also use **Create playlist** to create a playlist and save it as the synchronization target.
 6. Save the settings, then choose **Connect Spotify account** and authorize the application.
 
-Spotify requires an exact redirect URI match. For local HTTP access, use `127.0.0.1`; for a LAN address in production, use the URL you use to access the app. If you put the app behind a reverse proxy or tunnel, use that public URL instead.
+Spotify requires an exact redirect URI match and requires HTTPS for non-loopback URLs. This deployment exposes only HTTP, so HTTPS termination is your responsibility. Use your HTTPS URL as both the app's public base URL and the Spotify redirect URI. Loopback addresses such as `127.0.0.1` may use HTTP for local testing.
 
 ## Configure scanning
 

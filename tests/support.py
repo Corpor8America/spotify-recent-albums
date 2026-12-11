@@ -64,6 +64,7 @@ class ContextTestCase(unittest.TestCase):
     """Base class giving every test a fresh temp-dir AppContext."""
 
     def setUp(self):
+        core.reset_logging()
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp_path = Path(self._tmp.name)
         self.ctx = make_context(self.tmp_path)
@@ -71,6 +72,9 @@ class ContextTestCase(unittest.TestCase):
         self.config = write_config(self.ctx)
 
     def tearDown(self):
+        # Close the persistent log handler before deleting the temp dir;
+        # Windows cannot remove a file that is still open.
+        core.reset_logging()
         core.set_context(None)
         self._tmp.cleanup()
 

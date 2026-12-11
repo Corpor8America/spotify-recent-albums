@@ -48,6 +48,12 @@ class AppRoutesTests(ContextTestCase):
         self.assertNotIn(b'http-equiv="refresh"', response.data)
         self.assertIn(b"Auto refresh", response.data)
 
+    def test_activity_download_serves_persisted_log(self):
+        core.log("persisted download message")
+        response = self.client.get("/activity/download")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"persisted download message", response.data)
+
     def test_activity_page_redirects_when_not_configured(self):
         self.write_config({"spotify_client_id": "", "spotify_client_secret": ""})
         response = self.client.get("/activity", follow_redirects=False)

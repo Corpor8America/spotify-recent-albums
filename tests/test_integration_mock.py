@@ -26,6 +26,7 @@ class MockServerTestCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        core.reset_logging()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.ctx = make_context(Path(cls._tmp.name))
         core.set_context(cls.ctx)
@@ -42,6 +43,7 @@ class MockServerTestCase(unittest.TestCase):
         cls.ctx.spotify_token_url = cls._orig_token_url
         core.set_context(None)
         cls.server.stop()
+        core.reset_logging()
         cls._tmp.cleanup()
 
 
@@ -207,6 +209,7 @@ class PriorityScanIntegrationTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        core.reset_logging()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.ctx = make_context(Path(cls._tmp.name))
         core.set_context(cls.ctx)
@@ -226,6 +229,7 @@ class PriorityScanIntegrationTests(unittest.TestCase):
         core.set_context(None)
         cls.spotify_server.stop()
         cls.mb_server.stop()
+        core.reset_logging()
         cls._tmp.cleanup()
 
     def setUp(self):
@@ -339,6 +343,7 @@ class MusicBrainzPrereleaseExclusionE2ETests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        core.reset_logging()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.ctx = make_context(Path(cls._tmp.name))
         core.set_context(cls.ctx)
@@ -358,6 +363,7 @@ class MusicBrainzPrereleaseExclusionE2ETests(unittest.TestCase):
         core.set_context(None)
         cls.spotify_server.stop()
         cls.mb_server.stop()
+        core.reset_logging()
         cls._tmp.cleanup()
 
     def setUp(self):
@@ -543,6 +549,7 @@ class AutoReorderIntegrationTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        core.reset_logging()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.ctx = make_context(Path(cls._tmp.name))
         core.set_context(cls.ctx)
@@ -559,6 +566,7 @@ class AutoReorderIntegrationTests(unittest.TestCase):
         cls.ctx.spotify_token_url = cls._orig_token_url
         core.set_context(None)
         cls.server.stop()
+        core.reset_logging()
         cls._tmp.cleanup()
 
     def setUp(self):

@@ -17,63 +17,97 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
 
     steps:
+      # workflow_run checks out the default branch. That ref is trusted and
+      # controlled by the repository, unlike the triggering run's head SHA.
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event.workflow_run.head_sha }}
+
+      # Only publish the exact commit CI passed. If main advanced while this
+      # run was queued, the newer CI run will publish instead.
+      - name: Confirm CI commit is current main
+        id: verify
+        env:
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$CI_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main advanced past the CI commit; a newer workflow run will publish."
+          fi
 
       - name: Read VERSION file
         id: version
-        run: echo "app_version=$(cat VERSION | tr -d '[:space:]')" >> $GITHUB_OUTPUT
+        if: steps.verify.outputs.current == 'true'
+        run: |
+          app_version="$(tr -d '[:space:]' < VERSION)"
+          if ! [[ "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::VERSION is not a valid semantic version: $app_version"
+            exit 1
+          fi
+          echo "app_version=$app_version" >> "$GITHUB_OUTPUT"
 
       - name: Check if tag exists
         id: tagcheck
+        if: steps.verify.outputs.current == 'true'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
         run: |
-          if git rev-parse "v${{ steps.version.outputs.app_version }}" >/dev/null 2>&1; then
-            echo "exists=true" >> $GITHUB_OUTPUT
+          if git rev-parse "v$APP_VERSION" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
           else
-            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Stop if version already tagged
-        if: steps.tagcheck.outputs.exists == 'true'
-        run: |
-          echo "Version already tagged. Skipping build."
-          exit 0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check if image version already exists in GHCR
         id: imagecheck
+        if: steps.verify.outputs.current == 'true' && steps.tagcheck.outputs.exists != 'true'
         env:
           PKG_NAME: ${{ github.event.repository.name }}
+          OWNER: ${{ github.repository_owner }}
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
         run: |
-          ver="${{ steps.version.outputs.app_version }}"
-          found=$(gh api "/users/${{ github.repository_owner }}/packages/container/${PKG_NAME}/versions" \
-            --jq '[.[].metadata.container.tags[]? | select(. == "'"$ver"'" or . == "v'"$ver"'")] | length' 2>/dev/null || echo 0)
+          found=$(gh api "/users/${OWNER}/packages/container/${PKG_NAME}/versions" \
+            --jq '[.[].metadata.container.tags[]? | select(. == "'"$APP_VERSION"'" or . == "v'"$APP_VERSION"'")] | length' 2>/dev/null || echo 0)
           if [ "$found" -gt 0 ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Stop if image version already published
-        if: steps.imagecheck.outputs.exists == 'true'
+      - name: Decide whether to publish
+        id: decide
+        # success() guards against publishing if VERSION validation failed above:
+        # a custom if-expression would otherwise replace the implicit success().
+        if: success() && steps.verify.outputs.current == 'true'
+        env:
+          TAG_EXISTS: ${{ steps.tagcheck.outputs.exists }}
+          IMAGE_EXISTS: ${{ steps.imagecheck.outputs.exists }}
         run: |
-          echo "Image version already published to GHCR. Skipping build."
-          exit 0
+          if [ "$TAG_EXISTS" = "true" ] || [ "$IMAGE_EXISTS" = "true" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Version already tagged or published. Skipping build."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.decide.outputs.publish == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: steps.decide.outputs.publish == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract metadata (tags and labels)
         id: meta
+        if: steps.decide.outputs.publish == 'true'
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
@@ -86,6 +120,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.version.outputs.app_version }}
 
       - name: Build and push
+        if: steps.decide.outputs.publish == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -96,24 +131,29 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Create and push tag
-        if: steps.tagcheck.outputs.exists == 'false'
+        if: steps.decide.outputs.publish == 'true'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag "v${{ steps.version.outputs.app_version }}"
-          git push origin "v${{ steps.version.outputs.app_version }}"
+          git tag "v$APP_VERSION"
+          git push origin "v$APP_VERSION"
 
       - name: Check if pre-release
         id: prerelease
+        if: steps.decide.outputs.publish == 'true'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
         run: |
-          if [[ "${{ steps.version.outputs.app_version }}" == *-* ]]; then
-            echo "is_prerelease=true" >> $GITHUB_OUTPUT
+          if [[ "$APP_VERSION" == *-* ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
           else
-            echo "is_prerelease=false" >> $GITHUB_OUTPUT
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Create GitHub Release
-        if: steps.tagcheck.outputs.exists == 'false'
+        if: steps.decide.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.app_version }}

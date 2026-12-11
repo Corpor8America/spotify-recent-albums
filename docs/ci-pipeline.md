@@ -187,21 +187,46 @@ if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_r
 Two guards: CI must have **passed**, and the commit must be on **main**
 (PRs never publish).
 
-Checkout uses the exact SHA CI ran against, with full history so tag lookups work:
+Checkout deliberately does **not** pass a `ref:` — under `workflow_run` that
+would check out the triggering commit, which is untrusted input. Instead it
+checks out the default branch (`main`) with full history so tag lookups work:
 
 ```yaml
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-    ref: ${{ github.event.workflow_run.head_sha }}
 ```
+
+A verification step then confirms `HEAD` is the exact commit CI ran against:
+
+```yaml
+env:
+  CI_SHA: ${{ github.event.workflow_run.head_sha }}
+run: |
+  if [ "$(git rev-parse HEAD)" = "$CI_SHA" ]; then
+    echo "current=true" >> "$GITHUB_OUTPUT"
+  else
+    echo "current=false" >> "$GITHUB_OUTPUT"
+    echo "::notice::main advanced past the CI commit; a newer workflow run will publish."
+  fi
+```
+
+If `main` advanced while this run was queued, every later publishing step is
+skipped and the newer CI run publishes instead. This keeps the build on trusted
+code while still only publishing what CI passed.
 
 ### Version gating (the heart of it)
 
-Read the version:
+Read and validate the version. `VERSION` must be semver; anything else fails
+the run rather than producing a garbage tag:
 
 ```bash
-echo "app_version=$(cat VERSION | tr -d '[:space:]')" >> $GITHUB_OUTPUT
+app_version="$(tr -d '[:space:]' < VERSION)"
+if ! [[ "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+  echo "::error::VERSION is not a valid semantic version: $app_version"
+  exit 1
+fi
+echo "app_version=$app_version" >> "$GITHUB_OUTPUT"
 ```
 
 Then two independent idempotency checks; either one being true means skip:
@@ -209,10 +234,8 @@ Then two independent idempotency checks; either one being true means skip:
 **Check 1 — does git tag `v<version>` already exist?**
 
 ```bash
-if git rev-parse "v${VERSION}" >/dev/null 2>&1; then exists=true; fi
+if git rev-parse "v$APP_VERSION" >/dev/null 2>&1; then exists=true; fi
 ```
-
-If yes → step exits 0 early ("Version already tagged. Skipping build.").
 
 **Check 2 — does an image with this version tag already exist in GHCR?**
 
@@ -220,16 +243,58 @@ Uses `gh api` (preinstalled on runners) against the package versions endpoint:
 
 ```bash
 found=$(gh api "/users/${OWNER}/packages/container/${PKG_NAME}/versions" \
-  --jq '[.[].metadata.container.tags[]? | select(. == "'"$ver"'" or . == "v'"$ver"'")] | length' \
+  --jq '[.[].metadata.container.tags[]? | select(. == "'"$APP_VERSION"'" or . == "v'"$APP_VERSION"'")] | length' \
   2>/dev/null || echo 0)
 ```
 
 This covers the case where the image got published but tagging/release failed
 afterwards — a re-run won't republish the same version.
 
-Only if both checks say "new version" does anything happen.
+The results are collapsed into a single `publish` output, and every build /
+tag / release step is gated on it:
+
+```yaml
+- name: Decide whether to publish
+  id: decide
+  env:
+    TAG_EXISTS: ${{ steps.tagcheck.outputs.exists }}
+    IMAGE_EXISTS: ${{ steps.imagecheck.outputs.exists }}
+  run: |
+    if [ "$TAG_EXISTS" = "true" ] || [ "$IMAGE_EXISTS" = "true" ]; then
+      echo "publish=false" >> "$GITHUB_OUTPUT"
+    else
+      echo "publish=true" >> "$GITHUB_OUTPUT"
+    fi
+```
+
+Only if both checks say "new version" does anything happen. (An earlier design
+had a `Stop if version already tagged` step containing only `exit 0`; that does
+not skip later steps, so it is replaced by the output condition above.) The
+`decide` condition also includes `success()` so that a failed `VERSION`
+validation stops the job instead of falling through with empty outputs.
+
+### Passing values into scripts safely
+
+Values that originate from the event payload or step outputs are never
+interpolated directly into `run:` scripts (`${{ ... }}` inside a shell script
+is a code-injection sink). They are passed through `env:` and referenced as
+shell variables instead:
+
+```yaml
+env:
+  APP_VERSION: ${{ steps.version.outputs.app_version }}
+run: |
+  git tag "v$APP_VERSION"
+```
+
+This applies to `APP_VERSION`, `OWNER`, `PKG_NAME`, and the existence flags.
+Literal `${{ }}` expressions in action inputs (e.g. `images:`, `tags:`,
+`tag_name:`) are fine — those are not shell code.
 
 ### Build, push, tag, release
+
+Every step below is gated on `steps.decide.outputs.publish == 'true'`, so an
+already-tagged/published version skips all of it cleanly.
 
 1. **Login to GHCR** using the built-in token (no secrets to configure):
    ```yaml
@@ -255,16 +320,17 @@ Only if both checks say "new version" does anything happen.
    cache-to: type=gha,mode=max
    ```
    Image name: `ghcr.io/${{ github.repository }}`.
-4. **Create and push the git tag** `v<version>` as the actions bot — only if
-   check 1 said it didn't exist:
+4. **Create and push the git tag** `v<version>` as the actions bot (version
+   passed via `env`, not interpolated into the script):
    ```bash
    git config user.name "github-actions[bot]"
    git config user.email "github-actions[bot]@users.noreply.github.com"
-   git tag "v${VERSION}" && git push origin "v${VERSION}"
+   git tag "v$APP_VERSION" && git push origin "v$APP_VERSION"
    ```
 5. **Create a GitHub Release** (`softprops/action-gh-release@v2`) with auto
    generated notes. Versions containing `-` (e.g. `1.7.0-rc1`) are marked
-   pre-release.
+   pre-release; that flag is computed in a step that reads `APP_VERSION` from
+   `env`.
 
 ---
 

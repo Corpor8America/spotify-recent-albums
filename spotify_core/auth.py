@@ -80,6 +80,11 @@ def get_access_token(ctx, client_id, client_secret, refresh_token):
                 "Reconnect your Spotify account to continue."
             )
             log(message)
+            try:
+                from .notifications import notify_token_expired
+                notify_token_expired(ctx, reason=message)
+            except Exception as e:
+                log(f"Notification dispatch failed: {e}")
             raise ReauthenticationRequired(message)
         try:
             resp.raise_for_status()
@@ -94,6 +99,11 @@ def get_access_token(ctx, client_id, client_secret, refresh_token):
 
 def save_refresh_token(ctx, refresh_token):
     ctx.store.save_refresh_token(refresh_token)
+    try:
+        from .notifications import clear_reauth_notification
+        clear_reauth_notification(ctx)
+    except Exception as e:
+        log(f"Could not clear re-auth notification state: {e}")
 
 
 def clear_refresh_token(ctx):

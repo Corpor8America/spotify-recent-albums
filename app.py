@@ -143,6 +143,12 @@ def create_app():
                 "cron_schedule": request.form.get("cron_schedule", existing["cron_schedule"]).strip(),
                 "public_base_url": request.form.get("public_base_url", existing["public_base_url"]).rstrip("/"),
                 "verbose_logging": request.form.get("verbose_logging") == "true",
+                "notification_email": (request.form.get("notification_email") or "").strip(),
+                "smtp_host": (request.form.get("smtp_host") or existing.get("smtp_host", "smtp.gmail.com")).strip(),
+                "smtp_username": (request.form.get("smtp_username") or "").strip(),
+                "smtp_password": request.form.get("smtp_password") or existing.get("smtp_password", ""),
+                "smtp_from": (request.form.get("smtp_from") or "").strip(),
+                "smtp_use_tls": request.form.get("smtp_use_tls") == "true",
             }
             # Validate without reusing exception text in the response. Exception
             # messages can carry implementation details (CWE-209).
@@ -158,6 +164,11 @@ def create_app():
                     request.form, "days_lookback", existing["days_lookback"],
                     min_value=0)
             if error is None:
+                c["smtp_port"], error = _parse_int_field(
+                    request.form, "smtp_port", existing.get("smtp_port", 587), min_value=1)
+            if error is None and c["smtp_port"] > 65535:
+                error = "smtp_port must be <= 65535"
+            if error is None:
                 try:
                     _validate_cron_schedule(c["cron_schedule"])
                 except ValueError:
@@ -165,6 +176,10 @@ def create_app():
             if (error is None and c["spotify_playlist_id"]
                     and not re.fullmatch(r"[A-Za-z0-9]{15,}", c["spotify_playlist_id"])):
                 error = "spotify_playlist_id must be alphanumeric (or empty)"
+            if error is None and c["notification_email"] and "@" not in c["notification_email"]:
+                error = "notification_email must be a valid email address"
+            if error is None and c["smtp_from"] and "@" not in c["smtp_from"]:
+                error = "smtp_from must be a valid email address"
             if error is not None:
                 core.log(f"Invalid settings: {error}")
                 return f"Invalid settings: {error}", 400

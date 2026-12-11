@@ -29,7 +29,7 @@ Relevant current design characteristics:
 - `services.py` orchestrates scans and playlist operations using the default core context.
 - Dashboard, settings, artist list, debug tools, and album override routes currently operate on that one shared state.
 - The current OAuth callback stores the Spotify refresh token for the whole installation. OAuth state is held in the Flask session.
-- The current deployment uses Caddy as a reverse proxy. Cloudflare Access is an external access layer, not an application-level user database.
+- The current deployment exposes the app directly over HTTP. Cloudflare Access is an external access layer, not an application-level user database.
 
 The existing `AppContext` and `Store` abstraction are useful seams, but they do not by themselves provide tenant isolation. A context must be selected from the authenticated user for every request and every background task; a process-global context cannot safely represent concurrent users.
 

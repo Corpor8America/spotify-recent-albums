@@ -63,7 +63,8 @@ class PlaylistService:
             playlist_id = core.create_playlist(token, name)
         except Exception as e:
             core.log(f"Playlist creation failed: {e}")
-            return False, f"Playlist creation failed: {e}"
+            # Do not echo the exception to the HTTP response (CWE-209).
+            return False, "Playlist creation failed. Check the activity log for details."
 
         cfg["spotify_playlist_id"] = playlist_id
         core.save_config(cfg)

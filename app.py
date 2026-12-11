@@ -48,30 +48,41 @@ def _validate_cron_schedule(cron_schedule):
     try:
         CronTrigger(minute=parts[0], hour=parts[1], day=parts[2], month=parts[3], day_of_week=parts[4])
     except Exception as e:
-        raise ValueError(f"invalid cron_schedule {cron_schedule!r}: {e}")
+        # Log the parser detail but never surface it to callers: exception
+        # messages can leak implementation details into HTTP responses.
+        core.log(f"Invalid cron_schedule {cron_schedule!r}: {e}")
+        raise ValueError("cron_schedule must be a valid 5-field cron expression") from None
     return parts
 
 
 def _parse_int_field(form, key, default, min_value):
+    """Return ``(value, error)`` for an integer form field."""
     raw = form.get(key)
-    try:
-        value = int(raw) if raw not in (None, "") else default
-    except (TypeError, ValueError):
-        raise ValueError(f"{key} must be an integer")
+    if raw in (None, ""):
+        value = default
+    else:
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return None, f"{key} must be an integer"
     if value < min_value:
-        raise ValueError(f"{key} must be >= {min_value}")
-    return value
+        return None, f"{key} must be >= {min_value}"
+    return value, None
 
 
 def _parse_float_field(form, key, default, min_value):
+    """Return ``(value, error)`` for a numeric form field."""
     raw = form.get(key)
-    try:
-        value = float(raw) if raw not in (None, "") else default
-    except (TypeError, ValueError):
-        raise ValueError(f"{key} must be a number")
+    if raw in (None, ""):
+        value = default
+    else:
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return None, f"{key} must be a number"
     if value < min_value:
-        raise ValueError(f"{key} must be >= {min_value}")
-    return value
+        return None, f"{key} must be >= {min_value}"
+    return value, None
 
 
 def format_rate_limit_until(ts):
@@ -124,23 +135,38 @@ def create_app():
     def settings():
         if request.method == "POST":
             existing = cfg()
-            try:
-                c = {
-                    "spotify_client_id": (request.form.get("spotify_client_id") or existing["spotify_client_id"]).strip(),
-                    "spotify_client_secret": (request.form.get("spotify_client_secret") or existing["spotify_client_secret"]).strip(),
-                    "spotify_playlist_id": request.form.get("spotify_playlist_id", "").strip(),
-                    "interval_days": _parse_int_field(request.form, "interval_days", existing["interval_days"], min_value=1),
-                    "min_request_interval": _parse_float_field(request.form, "min_request_interval", existing["min_request_interval"], min_value=0),
-                    "days_lookback": _parse_int_field(request.form, "days_lookback", existing["days_lookback"], min_value=0),
-                    "cron_schedule": request.form.get("cron_schedule", existing["cron_schedule"]).strip(),
-                    "public_base_url": request.form.get("public_base_url", existing["public_base_url"]).rstrip("/"),
-                    "verbose_logging": request.form.get("verbose_logging") == "true",
-                }
-                _validate_cron_schedule(c["cron_schedule"])
-                if c["spotify_playlist_id"] and not re.fullmatch(r"[A-Za-z0-9]{15,}", c["spotify_playlist_id"]):
-                    raise ValueError("spotify_playlist_id must be alphanumeric (or empty)")
-            except ValueError as e:
-                return f"Invalid settings: {e}", 400
+            c = {
+                "spotify_client_id": (request.form.get("spotify_client_id") or existing["spotify_client_id"]).strip(),
+                "spotify_client_secret": (request.form.get("spotify_client_secret") or existing["spotify_client_secret"]).strip(),
+                "spotify_playlist_id": request.form.get("spotify_playlist_id", "").strip(),
+                "cron_schedule": request.form.get("cron_schedule", existing["cron_schedule"]).strip(),
+                "public_base_url": request.form.get("public_base_url", existing["public_base_url"]).rstrip("/"),
+                "verbose_logging": request.form.get("verbose_logging") == "true",
+            }
+            # Validate without reusing exception text in the response. Exception
+            # messages can carry implementation details (CWE-209).
+            error = None
+            c["interval_days"], error = _parse_int_field(
+                request.form, "interval_days", existing["interval_days"], min_value=1)
+            if error is None:
+                c["min_request_interval"], error = _parse_float_field(
+                    request.form, "min_request_interval",
+                    existing["min_request_interval"], min_value=0)
+            if error is None:
+                c["days_lookback"], error = _parse_int_field(
+                    request.form, "days_lookback", existing["days_lookback"],
+                    min_value=0)
+            if error is None:
+                try:
+                    _validate_cron_schedule(c["cron_schedule"])
+                except ValueError:
+                    error = "cron_schedule must be a valid 5-field cron expression"
+            if (error is None and c["spotify_playlist_id"]
+                    and not re.fullmatch(r"[A-Za-z0-9]{15,}", c["spotify_playlist_id"])):
+                error = "spotify_playlist_id must be alphanumeric (or empty)"
+            if error is not None:
+                core.log(f"Invalid settings: {error}")
+                return f"Invalid settings: {error}", 400
             core.save_config(c)
             core.log("Settings saved.")
             return redirect(url_for("dashboard"))

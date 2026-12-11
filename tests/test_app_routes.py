@@ -147,6 +147,21 @@ class AppRoutesTests(ContextTestCase):
         mock_create.assert_called_once_with("mock-token", "My Picks")
         self.assertEqual(core.load_config()["spotify_playlist_id"], "new_playlist_id")
 
+    @patch("app.core.get_access_token", return_value="mock-token")
+    @patch("app.core.create_playlist", side_effect=RuntimeError("upstream detail: quota 42"))
+    def test_create_playlist_failure_hides_exception_detail(self, mock_create, mock_token):
+        self.write_token()
+        with patch("app.core.log") as mock_log:
+            response = self.client.post("/create_playlist", data={"playlist_name": "X"})
+        self.assertEqual(response.status_code, 500)
+        self.assertIn(b"Playlist creation failed", response.data)
+        # The exception text must stay out of the HTTP response (CWE-209)...
+        self.assertNotIn(b"upstream detail", response.data)
+        self.assertNotIn(b"quota 42", response.data)
+        # ...but still be logged server-side for debugging.
+        logged = " ".join(str(call) for call in mock_log.call_args_list)
+        self.assertIn("upstream detail: quota 42", logged)
+
     def test_settings_shows_create_button_when_connected(self):
         self.write_token()
         response = self.client.get("/settings")
@@ -396,6 +411,24 @@ class AppRoutesTests(ContextTestCase):
         })
         self.assertEqual(response.status_code, 400)
         self.assertIn(b"Invalid settings", response.data)
+
+
+    def test_settings_bad_cron_does_not_leak_parser_detail(self):
+        response = self.client.post("/settings", data={
+            "spotify_client_id": "id",
+            "spotify_client_secret": "secret",
+            "spotify_playlist_id": "",
+            "interval_days": "3",
+            "min_request_interval": "0",
+            "days_lookback": "365",
+            "cron_schedule": "60 0 * * *",  # minute field out of range
+            "public_base_url": "http://localhost:8080",
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b"cron_schedule must be a valid 5-field cron expression", response.data)
+        # Parser internals must not reach the response (CWE-209).
+        self.assertNotIn(b"Error validating expression", response.data)
+        self.assertNotIn(b"maximum value", response.data)
 
 
 class SchedulerJitterTests(unittest.TestCase):

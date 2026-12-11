@@ -49,6 +49,15 @@ class TokenFileTests(ContextTestCase):
         os.environ.pop("SPOTIFY_REFRESH_TOKEN", None)
         self.assertIsNone(core.load_refresh_token())
 
+    def test_env_refresh_token_is_ignored(self):
+        import os
+        os.environ["SPOTIFY_REFRESH_TOKEN"] = "env-seeded-token"
+        try:
+            self.assertIsNone(core.load_refresh_token())
+            self.assertFalse(core.is_connected())
+        finally:
+            os.environ.pop("SPOTIFY_REFRESH_TOKEN", None)
+
     def test_is_connected_false_when_no_token(self):
         import os
         os.environ.pop("SPOTIFY_REFRESH_TOKEN", None)

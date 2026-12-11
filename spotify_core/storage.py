@@ -118,8 +118,7 @@ class JsonFileStore:
             if self.token_file.exists():
                 with open(self.token_file) as f:
                     return json.load(f).get("refresh_token")
-        # allow seeding via env on first boot
-        return os.environ.get("SPOTIFY_REFRESH_TOKEN")
+        return None
 
     def load_refresh_token_saved_at(self) -> Optional[datetime]:
         with self._lock:

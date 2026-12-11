@@ -64,7 +64,15 @@ from .filters import (
     parse_release_date,
     retention_days,
 )
-from .logging import clear_logs, configure_logging, get_recent_logs, log
+from .logging import (
+    clear_logs,
+    configure_logging,
+    get_log_file_path,
+    get_persisted_logs,
+    get_recent_logs,
+    log,
+    reset_logging,
+)
 from .models import Album, Artist, MusicBrainzAlbum, ScanProgress, State
 from .playlists import (
     add_tracks_to_playlist,
@@ -93,7 +101,7 @@ __all__ = [
     "SpotifyCoreError", "RateLimitError", "LongRateLimitBlock",
     "SpotifyAPIError", "AuthError", "ConfigError", "NotFoundError",
     "RateLimiter", "run_lock", "reorder_lock",
-    "get_context", "set_context", "configure_logging",
+    "get_context", "set_context", "configure_logging", "reset_logging",
 ]
 
 

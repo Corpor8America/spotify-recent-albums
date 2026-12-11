@@ -58,8 +58,9 @@ class LogTests(unittest.TestCase):
         configure_logging(log_dir=self.log_dir)
 
         self.assertTrue(any("before restart" in line for line in get_recent_logs()))
-        # Seeded lines keep the dashboard's short timestamp format.
-        self.assertTrue(all(not line.startswith("20") for line in get_recent_logs()))
+        # Seeded lines keep the dashboard's short timestamp format (HH:MM:SS ...),
+        # not the file's full "YYYY-MM-DD ..." prefix.
+        self.assertTrue(all(not (len(line) > 10 and line[4] == "-" and line[10] == " ") for line in get_recent_logs()))
 
     def test_retention_is_configurable(self):
         reset_logging()

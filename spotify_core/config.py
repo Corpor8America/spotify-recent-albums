@@ -20,6 +20,15 @@ def default_config():
         "public_base_url": os.environ.get("PUBLIC_BASE_URL", "").rstrip("/"),
         "flask_secret_key": "",
         "verbose_logging": os.environ.get("VERBOSE_LOGGING", "false").lower() == "true",
+        # Email notifications (Gmail by default). Used to alert when Spotify
+        # re-authentication is required.
+        "notification_email": os.environ.get("NOTIFICATION_EMAIL", ""),
+        "smtp_host": os.environ.get("SMTP_HOST", "smtp.gmail.com"),
+        "smtp_port": int(os.environ.get("SMTP_PORT", "587") or 587),
+        "smtp_username": os.environ.get("SMTP_USERNAME", ""),
+        "smtp_password": os.environ.get("SMTP_PASSWORD", ""),
+        "smtp_from": os.environ.get("SMTP_FROM", ""),
+        "smtp_use_tls": os.environ.get("SMTP_USE_TLS", "true").lower() == "true",
     }
 
 

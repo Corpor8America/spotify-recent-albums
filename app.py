@@ -143,6 +143,12 @@ def create_app():
                 "cron_schedule": request.form.get("cron_schedule", existing["cron_schedule"]).strip(),
                 "public_base_url": request.form.get("public_base_url", existing["public_base_url"]).rstrip("/"),
                 "verbose_logging": request.form.get("verbose_logging") == "true",
+                "notification_email": (request.form.get("notification_email") or "").strip(),
+                "smtp_host": (request.form.get("smtp_host") or existing.get("smtp_host", "smtp.gmail.com")).strip(),
+                "smtp_username": (request.form.get("smtp_username") or "").strip(),
+                "smtp_password": request.form.get("smtp_password") or existing.get("smtp_password", ""),
+                "smtp_from": (request.form.get("smtp_from") or "").strip(),
+                "smtp_use_tls": request.form.get("smtp_use_tls") == "true",
             }
             # Validate without reusing exception text in the response. Exception
             # messages can carry implementation details (CWE-209).
@@ -158,6 +164,11 @@ def create_app():
                     request.form, "days_lookback", existing["days_lookback"],
                     min_value=0)
             if error is None:
+                c["smtp_port"], error = _parse_int_field(
+                    request.form, "smtp_port", existing.get("smtp_port", 587), min_value=1)
+            if error is None and c["smtp_port"] > 65535:
+                error = "smtp_port must be <= 65535"
+            if error is None:
                 try:
                     _validate_cron_schedule(c["cron_schedule"])
                 except ValueError:
@@ -165,6 +176,10 @@ def create_app():
             if (error is None and c["spotify_playlist_id"]
                     and not re.fullmatch(r"[A-Za-z0-9]{15,}", c["spotify_playlist_id"])):
                 error = "spotify_playlist_id must be alphanumeric (or empty)"
+            if error is None and c["notification_email"] and "@" not in c["notification_email"]:
+                error = "notification_email must be a valid email address"
+            if error is None and c["smtp_from"] and "@" not in c["smtp_from"]:
+                error = "smtp_from must be a valid email address"
             if error is not None:
                 core.log(f"Invalid settings: {error}")
                 return f"Invalid settings: {error}", 400
@@ -195,9 +210,27 @@ def create_app():
         if core.clear_expired_rate_limits(state):
             core.save_state(state)
         c = cfg()
+        now = datetime.now(timezone.utc)
+        refresh_token_expires_at = core.refresh_token_expires_at()
+        reauth_warning = None
+        if refresh_token_expires_at is not None:
+            days_left = (refresh_token_expires_at - now).days
+            if days_left <= core.REFRESH_TOKEN_WARNING_DAYS:
+                if days_left < 0:
+                    reauth_warning = (
+                        "Spotify authorization has expired. "
+                        "Reconnect your Spotify account to resume scans."
+                    )
+                else:
+                    reauth_warning = (
+                        f"Spotify authorization expires around "
+                        f"{refresh_token_expires_at.astimezone().date().isoformat()} "
+                        f"({days_left} day(s) left). Reconnect to avoid an interruption."
+                    )
         return render_template(
             "dashboard.html",
             connected=core.is_connected(),
+            reauth_warning=reauth_warning,
             playlist_id=c["spotify_playlist_id"],
             report_albums=core.get_report_albums(state, c["days_lookback"]),
             excluded_albums=core.get_excluded_albums(state, c["days_lookback"]),
@@ -213,7 +246,7 @@ def create_app():
             scan_running=core.run_lock.locked(),
             reorder_running=core.reorder_lock.locked(),
             promote_statuses=playlists.promote_statuses(),
-            now=datetime.now(timezone.utc),
+            now=now,
             version=core.get_version(),
         )
 
@@ -275,6 +308,23 @@ def create_app():
         token_data = core.exchange_code_for_token(client_id, client_secret, code, redirect_uri())
         core.save_refresh_token(token_data["refresh_token"])
         core.log("Connected to Spotify via OAuth.")
+        return redirect(url_for("dashboard"))
+
+    @app.route("/disconnect", methods=["POST"])
+    def disconnect_spotify():
+        """Remove the Spotify connection and delete locally stored Spotify data.
+
+        Disconnecting must not delete the user's Spotify playlist; it only
+        clears the app's copy of the connection, scan state, and playlist
+        target so a reconnect starts clean.
+        """
+        core.cancel_scan()
+        core.disconnect()
+        core.save_state(core.State())
+        c = cfg()
+        c["spotify_playlist_id"] = ""
+        core.save_config(c)
+        core.log("Disconnected Spotify and deleted locally stored Spotify data.")
         return redirect(url_for("dashboard"))
 
     # --- Scan actions ------------------------------------------------------------

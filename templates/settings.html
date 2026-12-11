@@ -114,6 +114,59 @@
       </div>
     </div>
 
+    <!-- Group: Notifications -->
+    <div class="settings-group">
+      <h3><span class="material-symbols-outlined" style="font-size: 18px; vertical-align: middle; margin-right: 0.25rem;">notifications</span> Email notifications</h3>
+      <p class="muted" style="margin-bottom: 1rem;">Get an email when Spotify re-authentication is required (for example, when the refresh token expires or is revoked). Uses Gmail SMTP by default.</p>
+
+      <div class="settings-row">
+        <div class="form-field">
+          <label for="notification_email">Notification recipient email</label>
+          <input type="email" id="notification_email" name="notification_email" value="{{ config.notification_email }}" placeholder="you@gmail.com">
+          <span class="helper-text">Where the alert should be sent.</span>
+        </div>
+        <div class="form-field">
+          <label for="smtp_from">From email <span class="muted">(optional)</span></label>
+          <input type="email" id="smtp_from" name="smtp_from" value="{{ config.smtp_from }}" placeholder="defaults to SMTP username">
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="form-field">
+          <label for="smtp_host">SMTP host</label>
+          <input type="text" id="smtp_host" name="smtp_host" value="{{ config.smtp_host }}">
+          <span class="helper-text">Default: <code>smtp.gmail.com</code></span>
+        </div>
+        <div class="form-field">
+          <label for="smtp_port">SMTP port</label>
+          <input type="number" id="smtp_port" name="smtp_port" value="{{ config.smtp_port }}" min="1" max="65535">
+          <span class="helper-text">Use <code>587</code> (STARTTLS) or <code>465</code> (SSL).</span>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="form-field">
+          <label for="smtp_username">SMTP username</label>
+          <input type="text" id="smtp_username" name="smtp_username" value="{{ config.smtp_username }}" placeholder="your Gmail address">
+        </div>
+        <div class="form-field">
+          <label for="smtp_password">SMTP password / Gmail app password</label>
+          <input type="password" id="smtp_password" name="smtp_password" value="{{ config.smtp_password }}" autocomplete="new-password">
+          <span class="helper-text">For Gmail, use an <a href="https://support.google.com/accounts/answer/185833" target="_blank" style="display:inline-flex;align-items:center;gap:0.15rem;">App Password <span class="material-symbols-outlined" style="font-size: 14px;">open_in_new</span></a> (not your normal password).</span>
+        </div>
+      </div>
+
+      <div class="settings-row" style="grid-template-columns: 1fr;">
+        <div class="form-field">
+          <label for="smtp_use_tls">
+            <input type="checkbox" id="smtp_use_tls" name="smtp_use_tls" value="true" {% if config.smtp_use_tls %}checked{% endif %}>
+            Use STARTTLS
+          </label>
+          <span class="helper-text">Recommended for port 587. Leave off for port 465 (implicit SSL).</span>
+        </div>
+      </div>
+    </div>
+
     <div class="settings-group">
       <h3><span class="material-symbols-outlined" style="font-size: 18px; vertical-align: middle; margin-right: 0.25rem;">security</span> Session secret</h3>
       <div class="settings-row" style="grid-template-columns: 1fr;">
@@ -134,6 +187,22 @@
       </a>
     </div>
   </form>
+
+  {% if connected %}
+  <div class="settings-group" style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--md-sys-color-surface-variant);">
+    <h3><span class="material-symbols-outlined" style="font-size: 18px; vertical-align: middle; margin-right: 0.25rem;">link_off</span> Spotify connection</h3>
+    <p class="muted" style="margin-bottom: 1rem;">
+      Disconnecting removes the stored authorization and deletes this app's local Spotify data
+      (tracked artists, album history, and playlist target). Your Spotify playlist itself is not deleted.
+    </p>
+    <form method="post" action="{{ url_for('disconnect_spotify') }}"
+          onsubmit="return confirm('Disconnect Spotify and delete all locally stored Spotify data?');">
+      <button class="btn danger" type="submit">
+        <span class="material-symbols-outlined">link_off</span> Disconnect Spotify
+      </button>
+    </form>
+  </div>
+  {% endif %}
 </div>
 
 <p class="footer-text">version {{ version }}</p>

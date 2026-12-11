@@ -96,7 +96,11 @@ class PlaylistService:
                 if not all([client_id, client_secret, refresh_token]):
                     core.log("Cannot reorder -- not connected.")
                     return
-                token = core.get_access_token(client_id, client_secret, refresh_token)
+                try:
+                    token = core.get_access_token(client_id, client_secret, refresh_token)
+                except core.ReauthenticationRequired as e:
+                    core.log(f"Cannot reorder -- {e}")
+                    return
                 state = core.load_state()
                 playlist_id = cfg["spotify_playlist_id"]
                 core.reorder_playlist(token, state, playlist_id)

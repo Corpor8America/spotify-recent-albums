@@ -134,6 +134,22 @@
       </a>
     </div>
   </form>
+
+  {% if connected %}
+  <div class="settings-group" style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--md-sys-color-surface-variant);">
+    <h3><span class="material-symbols-outlined" style="font-size: 18px; vertical-align: middle; margin-right: 0.25rem;">link_off</span> Spotify connection</h3>
+    <p class="muted" style="margin-bottom: 1rem;">
+      Disconnecting removes the stored authorization and deletes this app's local Spotify data
+      (tracked artists, album history, and playlist target). Your Spotify playlist itself is not deleted.
+    </p>
+    <form method="post" action="{{ url_for('disconnect_spotify') }}"
+          onsubmit="return confirm('Disconnect Spotify and delete all locally stored Spotify data?');">
+      <button class="btn danger" type="submit">
+        <span class="material-symbols-outlined">link_off</span> Disconnect Spotify
+      </button>
+    </form>
+  </div>
+  {% endif %}
 </div>
 
 <p class="footer-text">version {{ version }}</p>

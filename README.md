@@ -73,6 +73,12 @@ Open `http://127.0.0.1:8081`. The app's host port can be changed with `APP_PORT`
 
 Spotify requires an exact redirect URI match and requires HTTPS for non-loopback URLs. This deployment exposes only HTTP, so HTTPS termination is your responsibility. Use your HTTPS URL as both the app's public base URL and the Spotify redirect URI. Loopback addresses such as `127.0.0.1` may use HTTP for local testing.
 
+### Reconnect and disconnect
+
+Spotify refresh tokens expire six months after the original authorization. The dashboard warns when the stored authorization is nearing expiry and, if Spotify rejects an expired or revoked token, the app clears it and asks you to reconnect. Choose **Reconnect** on the dashboard to run the Spotify authorization flow again.
+
+To remove the connection, use **Disconnect Spotify** in Settings. This deletes the stored refresh token, tracked artist and album state, and playlist target from the app. It does not delete the Spotify playlist itself.
+
 ## Configure scanning
 
 The Settings page controls the scan and synchronization behavior:

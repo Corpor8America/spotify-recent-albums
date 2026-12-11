@@ -23,7 +23,9 @@ class Store(Protocol):
     def load_config(self) -> Optional[dict]: ...
     def save_config(self, config: dict) -> None: ...
     def load_refresh_token(self) -> Optional[str]: ...
+    def load_refresh_token_saved_at(self) -> Optional[datetime]: ...
     def save_refresh_token(self, token: str) -> None: ...
+    def clear_refresh_token(self) -> None: ...
 
 
 def _write_json_atomic(path: Path, payload):
@@ -116,5 +118,28 @@ class JsonFileStore:
             if self.token_file.exists():
                 with open(self.token_file) as f:
                     return json.load(f).get("refresh_token")
-        # allow seeding via env on first boot
-        return os.environ.get("SPOTIFY_REFRESH_TOKEN")
+        return None
+
+    def load_refresh_token_saved_at(self) -> Optional[datetime]:
+        with self._lock:
+            if not self.token_file.exists():
+                return None
+            try:
+                with open(self.token_file) as f:
+                    payload = json.load(f)
+                saved_at = payload.get("saved_at")
+                if not saved_at:
+                    return None
+                parsed = datetime.fromisoformat(saved_at)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed
+            except (OSError, TypeError, ValueError):
+                return None
+
+    def clear_refresh_token(self) -> None:
+        with self._lock:
+            try:
+                self.token_file.unlink()
+            except FileNotFoundError:
+                pass

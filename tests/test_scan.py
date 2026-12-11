@@ -787,6 +787,19 @@ class RunScanWiringTests(ContextTestCase):
             self.assertEqual(args[5], 180)  # days_lookback
             self.assertEqual(kwargs.get("total_artist_count"), 1)  # len(artists)
 
+    def test_logs_scan_api_usage(self):
+        artists = [artist_payload("a1", "A")]
+        with patch.object(core.scan, "get_access_token", return_value="tok"), \
+             patch.object(core.scan, "get_followed_artists", return_value=artists), \
+             patch.object(core.scan, "_plan_artists", return_value=None):
+            result = core.run_scan(days=365, interval_days=3, min_request_interval=0)
+
+        self.assertEqual(result["status"], "ok")
+        logs = "\n".join(core.get_recent_logs())
+        self.assertIn("Scan finished.", logs)
+        self.assertIn("Spotify requests: 0", logs)
+        self.assertIn("quota unit(s)", logs)
+
     def test_process_artists_receives_three_item_plan(self):
         artists = [artist_payload("a1", "A")]
         with patch.object(core.scan, "get_access_token", return_value="tok"), \

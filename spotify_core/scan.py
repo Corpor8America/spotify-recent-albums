@@ -16,9 +16,11 @@ from .api import (
     FOLLOWED_ARTISTS_CATEGORY,
     RateLimitError,
     blocked_until,
+    measure_api_usage,
 )
 from .artists import get_artist_albums, get_due_artists, get_followed_artists
 from .auth import get_access_token, load_refresh_token
+from .errors import ReauthenticationRequired
 from .config import CHECK_INTERVAL_DAYS, DEFAULT_DAYS_LOOKBACK, get_version, load_config
 from .filters import (
     is_auto_excluded,
@@ -184,80 +186,85 @@ def run_scan(ctx, days=None, interval_days=None, min_request_interval=None, mark
     _cancel_event.clear()
 
     try:
-        cfg = load_config(ctx)
-        verbose = cfg.get("verbose_logging", False)
-        if verbose:
-            log("Verbose logging enabled.")
-        days = days or cfg.get("days_lookback", DEFAULT_DAYS_LOOKBACK)
-        interval_days = interval_days or cfg.get("interval_days", CHECK_INTERVAL_DAYS)
-        ctx.rate_limiter.min_interval_seconds = (
-            min_request_interval if min_request_interval is not None
-            else cfg.get("min_request_interval", DEFAULT_MIN_REQUEST_INTERVAL_SECONDS)
-        )
-
-        token = _authenticate(ctx, cfg)
-        if token is None:
-            return {"status": "not_connected"}
-
-        state = load_state(ctx)
-        if clear_expired_rate_limits(state):
-            save_state(ctx, state)
-        playlist_id = cfg["spotify_playlist_id"] or None
-        blocked_categories = []
-
-        artists = _fetch_followed_artists(ctx, token, state, blocked_categories)
-        if FOLLOWED_ARTISTS_CATEGORY not in blocked_categories:
-            try:
-                remove_unfollowed_artists(
-                    ctx, token, state, {a["id"] for a in artists}, playlist_id
-                )
-            except RateLimitError as e:
-                log(f"Skipping unfollowed-artist cleanup -- {e.category} rate-limited.")
-                blocked_categories.append(e.category)
-            except Exception as e:
-                log(f"Skipping unfollowed-artist cleanup: {e}")
-        any_new_albums = False
-        if artists:
+        with measure_api_usage() as usage:
+            cfg = load_config(ctx)
+            verbose = cfg.get("verbose_logging", False)
             if verbose:
-                log("Phase: planning artists.")
-            plan = _plan_artists(
-                ctx,
-                state,
-                artists,
-                interval_days,
-                blocked_categories,
-                days,
-                total_artist_count=len(artists),
+                log("Verbose logging enabled.")
+            days = days or cfg.get("days_lookback", DEFAULT_DAYS_LOOKBACK)
+            interval_days = interval_days or cfg.get("interval_days", CHECK_INTERVAL_DAYS)
+            ctx.rate_limiter.min_interval_seconds = (
+                min_request_interval if min_request_interval is not None
+                else cfg.get("min_request_interval", DEFAULT_MIN_REQUEST_INTERVAL_SECONDS)
             )
-            if plan is not None:
-                due_artists, processed_ids, skip_ids = plan
+
+            token = _authenticate(ctx, cfg)
+            if token is None:
+                return {"status": "not_connected"}
+
+            state = load_state(ctx)
+            if clear_expired_rate_limits(state):
+                save_state(ctx, state)
+            playlist_id = cfg["spotify_playlist_id"] or None
+            blocked_categories = []
+
+            artists = _fetch_followed_artists(ctx, token, state, blocked_categories)
+            if FOLLOWED_ARTISTS_CATEGORY not in blocked_categories:
+                try:
+                    remove_unfollowed_artists(
+                        ctx, token, state, {a["id"] for a in artists}, playlist_id
+                    )
+                except RateLimitError as e:
+                    log(f"Skipping unfollowed-artist cleanup -- {e.category} rate-limited.")
+                    blocked_categories.append(e.category)
+                except Exception as e:
+                    log(f"Skipping unfollowed-artist cleanup: {e}")
+            any_new_albums = False
+            if artists:
                 if verbose:
-                    log(f"Phase: artist plan ready ({len(due_artists)} due, {len(skip_ids)} MB-skipped).")
-                if skip_ids:
-                    log(f"MB: skipping {len(skip_ids)} artist(s) (inactive or future-only).")
-                if verbose:
-                    log("Phase: processing artists.")
-                any_new_albums = _process_artists(
+                    log("Phase: planning artists.")
+                plan = _plan_artists(
                     ctx,
-                    token,
                     state,
-                    (due_artists, processed_ids, skip_ids),
-                    days,
-                    market,
-                    playlist_id,
+                    artists,
+                    interval_days,
                     blocked_categories,
+                    days,
+                    total_artist_count=len(artists),
                 )
+                if plan is not None:
+                    due_artists, processed_ids, skip_ids = plan
+                    if verbose:
+                        log(f"Phase: artist plan ready ({len(due_artists)} due, {len(skip_ids)} MB-skipped).")
+                    if skip_ids:
+                        log(f"MB: skipping {len(skip_ids)} artist(s) (inactive or future-only).")
+                    if verbose:
+                        log("Phase: processing artists.")
+                    any_new_albums = _process_artists(
+                        ctx,
+                        token,
+                        state,
+                        (due_artists, processed_ids, skip_ids),
+                        days,
+                        market,
+                        playlist_id,
+                        blocked_categories,
+                    )
 
-        if verbose:
-            log("Phase: finalizing scan.")
-        _finalize_progress(ctx, state, blocked_categories)
-        _prune_safely(ctx, token, state, days, playlist_id, blocked_categories)
-        if verbose:
-            log("Phase: auto-reorder check.")
-        _maybe_auto_reorder(ctx, token, state, playlist_id, blocked_categories, any_new_albums)
+            if verbose:
+                log("Phase: finalizing scan.")
+            _finalize_progress(ctx, state, blocked_categories)
+            _prune_safely(ctx, token, state, days, playlist_id, blocked_categories)
+            if verbose:
+                log("Phase: auto-reorder check.")
+            _maybe_auto_reorder(ctx, token, state, playlist_id, blocked_categories, any_new_albums)
 
-        log("Scan finished." + (f" Blocked categories: {blocked_categories}" if blocked_categories else ""))
-        return {"status": "ok", "blocked_categories": blocked_categories}
+            log(f"Scan finished. Spotify requests: {usage.requests} "
+                f"(~{usage.quota_units} quota unit(s))"
+                + (f"; rate-limited {usage.rate_limited} time(s)" if usage.rate_limited else "")
+                + (f"; quota exceeded {usage.quota_exceeded} time(s)" if usage.quota_exceeded else "")
+                + (f". Blocked categories: {blocked_categories}" if blocked_categories else "."))
+            return {"status": "ok", "blocked_categories": blocked_categories}
     finally:
         _cancel_event.clear()
         run_lock.release()
@@ -270,7 +277,11 @@ def _authenticate(ctx, cfg):
     if not client_id or not client_secret or not refresh_token:
         log("Not connected to Spotify yet -- visit /login first.")
         return None
-    return get_access_token(ctx, client_id, client_secret, refresh_token)
+    try:
+        return get_access_token(ctx, client_id, client_secret, refresh_token)
+    except ReauthenticationRequired as e:
+        log(f"{e} Visit /login to reconnect.")
+        return None
 
 
 def _fetch_followed_artists(ctx, token, state, blocked_categories):

@@ -27,6 +27,21 @@ class RateLimitError(SpotifyCoreError):
 LongRateLimitBlock = RateLimitError
 
 
+class QuotaExceededError(RateLimitError):
+    """The Spotify API quota is exhausted.
+
+    This is a specialized rate-limit error: retrying with exponential
+    backoff does not help until the quota window resets, so callers should
+    stop the affected phase and surface an actionable message.
+    """
+
+    def __init__(self, category, retry_until, reason="QUOTA_EXCEEDED"):
+        super().__init__(category, retry_until)
+        self.reason = reason
+        self.message = f"Spotify quota exceeded for {category} until {retry_until}"
+        self.args = (self.message,)
+
+
 class SpotifyAPIError(SpotifyCoreError):
     """A Spotify API request failed after retries (or non-retryably)."""
 
@@ -38,6 +53,15 @@ class SpotifyAPIError(SpotifyCoreError):
 
 class AuthError(SpotifyCoreError):
     """OAuth token exchange/refresh failed."""
+
+
+class ReauthenticationRequired(AuthError):
+    """Stored Spotify authorization is no longer valid.
+
+    Raised when the token endpoint returns ``invalid_grant`` (for example,
+    after the six-month refresh-token lifetime expires or the user revokes
+    access). The stored token is cleared before this is raised.
+    """
 
 
 class ConfigError(SpotifyCoreError):

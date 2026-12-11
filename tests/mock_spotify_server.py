@@ -74,7 +74,8 @@ class _State:
 
     def __init__(self, num_artists=82, albums_per_artist=1, daily_quota=None,
                  rate_limit_per_minute=None, short_429_every=None,
-                 recent_release_date="2026-07-01", per_category_quota=None):
+                 recent_release_date="2026-07-01", per_category_quota=None,
+                 token_invalid_grant=False):
         self.lock = threading.Lock()
         self.num_artists = num_artists
         self.albums_per_artist = albums_per_artist
@@ -84,6 +85,7 @@ class _State:
         self.daily_quota = daily_quota
         self.rate_limit_per_minute = rate_limit_per_minute
         self.short_429_every = short_429_every  # e.g. 7 -> every 7th request gets a short 429
+        self.token_invalid_grant = token_invalid_grant
 
         self.per_category_quota = per_category_quota or {}  # e.g. {"GET /v1/artists": 40, "DELETE /v1/playlists": 200}
         self.category_request_counts = {}  # category -> count since reset
@@ -162,7 +164,8 @@ class _Handler(BaseHTTPRequestHandler):
             # Daily quota check (long 429, simulates dev-mode lockout)
             if s.daily_quota is not None and s.request_count_since_reset > s.daily_quota:
                 return (429, {"Retry-After": "86400"},
-                        {"error": {"status": 429, "message": "API rate limit exceeded"}})
+                        {"reason": "QUOTA_EXCEEDED",
+                         "error": {"status": 429, "message": "API rate limit exceeded"}})
 
             # Per-category quota check
             if s.per_category_quota:
@@ -173,7 +176,9 @@ class _Handler(BaseHTTPRequestHandler):
                     limit = s.per_category_quota.get(category_prefix)
                     if limit is not None and count > limit:
                         return (429, {"Retry-After": "86400"},
-                                {"error": {"status": 429, "message": f"Category quota exceeded: {category_prefix}"}})
+                                {"reason": "QUOTA_EXCEEDED",
+                                 "error": {"status": 429,
+                                           "message": f"Category quota exceeded: {category_prefix}"}})
 
             # Per-minute rate limit check (short 429)
             if s.rate_limit_per_minute is not None and len(s.request_timestamps) >= s.rate_limit_per_minute:
@@ -260,7 +265,8 @@ class _Handler(BaseHTTPRequestHandler):
                 for key in ("daily_quota", "rate_limit_per_minute", "short_429_every",
                             "per_category_quota", "recent_release_date",
                             "albums_per_artist", "artist_release_dates",
-                            "paren_album_artists", "followed_artist_ids"):
+                            "paren_album_artists", "followed_artist_ids",
+                            "token_invalid_grant"):
                     if key in cfg:
                         setattr(self.state, key, cfg[key])
             self._send_json(200, {"ok": True})
@@ -269,6 +275,12 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/token" or path.endswith("/api/token"):
             form = {k: v[0] for k, v in parse_qs(raw_body.decode("utf-8")).items()}
             grant_type = form.get("grant_type")
+            if grant_type == "refresh_token" and self.state.token_invalid_grant:
+                self._send_json(400, {
+                    "error": "invalid_grant",
+                    "error_description": "Refresh token expired",
+                })
+                return
             refresh_token = (
                 "mock-refresh-token-auth"
                 if grant_type == "authorization_code"
@@ -437,7 +449,7 @@ class MockSpotifyServer:
     def __init__(self, num_artists=82, albums_per_artist=1, daily_quota=None,
                  rate_limit_per_minute=None, short_429_every=None,
                  recent_release_date="2026-07-01", per_category_quota=None,
-                 host="127.0.0.1", port=0):
+                 token_invalid_grant=False, host="127.0.0.1", port=0):
         self.state = _State(
             num_artists=num_artists,
             albums_per_artist=albums_per_artist,
@@ -446,6 +458,7 @@ class MockSpotifyServer:
             short_429_every=short_429_every,
             recent_release_date=recent_release_date,
             per_category_quota=per_category_quota,
+            token_invalid_grant=token_invalid_grant,
         )
         handler = type("BoundHandler", (_Handler,), {"state": self.state})
         self.httpd = ThreadingHTTPServer((host, port), handler)

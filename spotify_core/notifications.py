@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
 
+from .google_oauth import refresh_google_oauth_access_token
 from .logging import log
 
 _NOTIFICATION_STATE_FILE = "notification-state.json"
@@ -53,6 +54,19 @@ def notification_config(config):
         "smtp_password": (config.get("smtp_password") or os.environ.get("SMTP_PASSWORD", "")),
         "smtp_from": (config.get("smtp_from") or os.environ.get("SMTP_FROM", "")).strip(),
         "smtp_use_tls": _as_bool(config.get("smtp_use_tls", os.environ.get("SMTP_USE_TLS", "true"))),
+        "smtp_auth_method": (
+            (config.get("smtp_auth_method") or os.environ.get("SMTP_AUTH_METHOD", "password")).strip().lower()
+        ),
+        "google_oauth_client_id": (
+            config.get("google_oauth_client_id") or os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
+        ).strip(),
+        "google_oauth_client_secret": (
+            config.get("google_oauth_client_secret") or os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
+        ),
+        "google_oauth_refresh_token": (
+            config.get("google_oauth_refresh_token") or os.environ.get("GOOGLE_OAUTH_REFRESH_TOKEN", "")
+        ),
+        "google_oauth_email": (config.get("google_oauth_email") or os.environ.get("GOOGLE_OAUTH_EMAIL", "")).strip(),
     }
 
 
@@ -62,9 +76,43 @@ def _as_bool(value):
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def xoauth2_sasl_response(username, access_token):
+    """Return the unencoded XOAUTH2 SASL response; smtplib applies base64."""
+    return f"user={username}\x01auth=Bearer {access_token}\x01\x01"
+
+
+def _authenticate_smtp(smtp, config):
+    """Authenticate an SMTP connection using password or Google XOAUTH2."""
+    username = config["smtp_username"] or config["google_oauth_email"]
+    if config["smtp_auth_method"] != "oauth2":
+        smtp.login(username, config["smtp_password"])
+        return
+
+    access_token = refresh_google_oauth_access_token(config)
+
+    def authobject(challenge=None):
+        if challenge is not None:
+            # Google sends a JSON error challenge before its final rejection.
+            return ""
+        return xoauth2_sasl_response(username, access_token)
+
+    smtp.auth("XOAUTH2", authobject)
+
+
 def is_notification_configured(config):
     n = notification_config(config)
-    return bool(n["notification_email"] and n["smtp_host"] and n["smtp_username"] and n["smtp_password"])
+    if not (n["notification_email"] and n["smtp_host"]):
+        return False
+
+    username = n["smtp_username"] or n["google_oauth_email"]
+    if n["smtp_auth_method"] == "oauth2":
+        return bool(
+            username
+            and n["google_oauth_client_id"]
+            and n["google_oauth_client_secret"]
+            and n["google_oauth_refresh_token"]
+        )
+    return bool(username and n["smtp_password"])
 
 
 def clear_reauth_notification(ctx):
@@ -99,21 +147,21 @@ def send_email(config, subject, body):
 
     msg = EmailMessage()
     msg["Subject"] = subject
-    from_addr = n["smtp_from"] or n["smtp_username"]
+    username = n["smtp_username"] or n["google_oauth_email"]
+    from_addr = n["smtp_from"] or username
     msg["From"] = from_addr
     msg["To"] = n["notification_email"]
     msg.set_content(body)
 
     host = n["smtp_host"]
     port = int(n["smtp_port"])
-    username = n["smtp_username"]
-    password = n["smtp_password"]
     use_tls = n["smtp_use_tls"]
 
     timeout = 30
     if port == 465:
         with smtplib.SMTP_SSL(host, port, timeout=timeout) as smtp:
-            smtp.login(username, password)
+            smtp.ehlo()
+            _authenticate_smtp(smtp, n)
             smtp.send_message(msg)
     else:
         with smtplib.SMTP(host, port, timeout=timeout) as smtp:
@@ -121,7 +169,7 @@ def send_email(config, subject, body):
             if use_tls:
                 smtp.starttls()
                 smtp.ehlo()
-            smtp.login(username, password)
+            _authenticate_smtp(smtp, n)
             smtp.send_message(msg)
 
 

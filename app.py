@@ -280,6 +280,53 @@ def create_app():
             },
         )
 
+    # --- Past logs ---------------------------------------------------------------
+
+    @app.route("/activity/logs")
+    def activity_logs():
+        if not core.is_configured():
+            return redirect(url_for("settings"))
+        return render_template(
+            "activity_logs.html",
+            files=core.list_log_files(),
+            retention_days=core.get_log_retention_days(),
+            file_logging_enabled=core.get_log_file_path() is not None,
+            version=core.get_version(),
+        )
+
+    @app.route("/activity/logs/<name>")
+    def activity_logs_view(name):
+        if not core.is_configured():
+            return redirect(url_for("settings"))
+        content = core.read_log_file(name)
+        if content is None:
+            return "Log file not found", 404
+        return render_template(
+            "activity_log.html",
+            name=name,
+            content=content,
+            version=core.get_version(),
+        )
+
+    @app.route("/activity/logs/<name>/download")
+    def activity_logs_download(name):
+        if not core.is_configured():
+            return redirect(url_for("settings"))
+        content = core.read_log_file(name)
+        if content is None:
+            return "Log file not found", 404
+        if content and not content.endswith("\n"):
+            content += "\n"
+        return Response(
+            content,
+            mimetype="text/plain",
+            headers={
+                "Content-Disposition": f'attachment; filename="{name}"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     # --- OAuth -------------------------------------------------------------------
 
     @app.route("/login")

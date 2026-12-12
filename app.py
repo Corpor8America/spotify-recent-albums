@@ -143,6 +143,10 @@ def _invalid_backup(message, status=400):
     return f"Invalid backup: {message}", status
 
 
+# Keep exception details server-side; never expose parser internals (CWE-209).
+_BACKUP_VALIDATION_FAILED_MESSAGE = "backup failed validation; check server logs for details"
+
+
 def _format_last_checked(iso_str):
     try:
         dt = datetime.fromisoformat(iso_str)
@@ -263,7 +267,7 @@ def create_app():
             restored_state, uploaded_config = core.backup.parse_zip_backup(raw)
         except core.backup.BackupValidationError as e:
             core.log(f"Combined backup restore rejected: {e}")
-            return _invalid_backup(str(e))
+            return _invalid_backup(_BACKUP_VALIDATION_FAILED_MESSAGE)
 
         # A running scan holds its own in-memory snapshot and would
         # re-save it over whatever we restore; refuse instead of
@@ -322,7 +326,7 @@ def create_app():
             restored = core.backup.parse_state_backup(raw)
         except core.backup.BackupValidationError as e:
             core.log(f"State restore rejected: {e}")
-            return _invalid_backup(str(e))
+            return _invalid_backup(_BACKUP_VALIDATION_FAILED_MESSAGE)
 
         # A running scan holds its own in-memory snapshot and would
         # re-save it over (or read from) whatever we restore; refuse
@@ -359,7 +363,7 @@ def create_app():
             uploaded = core.backup.parse_config_backup(raw)
         except core.backup.BackupValidationError as e:
             core.log(f"Configuration restore rejected: {e}")
-            return _invalid_backup(str(e))
+            return _invalid_backup(_BACKUP_VALIDATION_FAILED_MESSAGE)
 
         current = cfg()
         current.update(uploaded)

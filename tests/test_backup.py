@@ -2,6 +2,7 @@ import io
 import json
 import unittest
 import zipfile
+from unittest.mock import patch
 
 import spotify_core as core
 from app import create_app
@@ -341,6 +342,32 @@ class BackupRouteTests(ContextTestCase):
     def test_full_backup_upload_requires_file(self):
         response = self.client.post("/settings/backup/upload", data={})
         self.assertEqual(response.status_code, 400)
+
+    def test_validation_error_details_are_logged_not_returned(self):
+        sensitive_detail = "SENSITIVE_PARSER_DETAIL /private/parser/internals"
+        cases = [
+            ("/settings/backup/upload", "parse_zip_backup"),
+            ("/settings/state/upload", "parse_state_backup"),
+            ("/settings/config/upload", "parse_config_backup"),
+        ]
+        for url, parser_name in cases:
+            with self.subTest(url=url):
+                server_logs = []
+                error = core.backup.BackupValidationError(sensitive_detail)
+                with patch.object(core.backup, parser_name, side_effect=error), patch.object(
+                    core, "log", side_effect=server_logs.append
+                ):
+                    response = self.client.post(
+                        url,
+                        data={"file": (io.BytesIO(b"{}"), "backup", "application/json")},
+                    )
+
+                page = response.get_data(as_text=True)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("Invalid backup", page)
+                self.assertIn("check server logs for details", page)
+                self.assertNotIn(sensitive_detail, page)
+                self.assertTrue(any(sensitive_detail in message for message in server_logs))
 
     def test_full_backup_upload_refused_while_scan_running(self):
         raw = backup.zip_backup(sample_state(), core.load_config())

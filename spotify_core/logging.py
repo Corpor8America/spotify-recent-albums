@@ -337,13 +337,20 @@ def _resolve_log_file(name):
     directory = _log_dir()
     if directory is None:
         return None
-    path = Path(directory) / name
     try:
-        if path.is_symlink() or not path.is_file():
-            return None
+        entries = list(Path(directory).iterdir())
     except OSError:
         return None
-    return path
+    for entry in entries:
+        if entry.name != name:
+            continue
+        try:
+            if entry.is_symlink() or not entry.is_file():
+                return None
+        except OSError:
+            return None
+        return entry
+    return None
 
 
 def read_log_file(name):

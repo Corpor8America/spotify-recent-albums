@@ -16,6 +16,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import spotify_core as core
 from services import PlaylistService, ScanService
+from spotify_core import google_oauth
 
 
 def cfg():
@@ -136,7 +137,8 @@ def create_app():
     def settings():
         if request.method == "POST":
             existing = cfg()
-            c = {
+            c = existing.copy()
+            c.update({
                 "spotify_client_id": (request.form.get("spotify_client_id") or existing["spotify_client_id"]).strip(),
                 "spotify_client_secret": (request.form.get("spotify_client_secret") or existing["spotify_client_secret"]).strip(),
                 "spotify_playlist_id": request.form.get("spotify_playlist_id", "").strip(),
@@ -149,12 +151,26 @@ def create_app():
                 "smtp_password": request.form.get("smtp_password") or existing.get("smtp_password", ""),
                 "smtp_from": (request.form.get("smtp_from") or "").strip(),
                 "smtp_use_tls": request.form.get("smtp_use_tls") == "true",
-            }
+                "smtp_auth_method": request.form.get(
+                    "smtp_auth_method", existing.get("smtp_auth_method", "password")
+                ),
+                "google_oauth_client_id": request.form.get(
+                    "google_oauth_client_id", existing.get("google_oauth_client_id", "")
+                ).strip(),
+                "google_oauth_client_secret": request.form.get(
+                    "google_oauth_client_secret", existing.get("google_oauth_client_secret", "")
+                ),
+            })
+            c["smtp_auth_method"] = (c.get("smtp_auth_method") or "password").strip().lower()
+
             # Validate without reusing exception text in the response. Exception
             # messages can carry implementation details (CWE-209).
             error = None
-            c["interval_days"], error = _parse_int_field(
-                request.form, "interval_days", existing["interval_days"], min_value=1)
+            if c["smtp_auth_method"] not in {"password", "oauth2"}:
+                error = "smtp_auth_method must be password or oauth2"
+            if error is None:
+                c["interval_days"], error = _parse_int_field(
+                    request.form, "interval_days", existing["interval_days"], min_value=1)
             if error is None:
                 c["min_request_interval"], error = _parse_float_field(
                     request.form, "min_request_interval",
@@ -356,6 +372,84 @@ def create_app():
         core.save_refresh_token(token_data["refresh_token"])
         core.log("Connected to Spotify via OAuth.")
         return redirect(url_for("dashboard"))
+
+    # --- Google OAuth2 / Gmail XOAUTH2 ------------------------------------------
+
+    def google_oauth_redirect_uri():
+        return f"{public_base_url()}/oauth/google/callback"
+
+    @app.route("/oauth/google")
+    def google_oauth_start():
+        config = cfg()
+        client_id = google_oauth.google_oauth_client_id(config)
+        if not client_id:
+            return "Google OAuth2 client ID is not configured. Go to /settings first.", 400
+        if not google_oauth.google_oauth_client_secret(config):
+            return "Google OAuth2 client secret is not configured. Go to /settings first.", 400
+
+        state = secrets.token_urlsafe(32)
+        session["google_oauth_state"] = state
+        authorization_url = google_oauth.build_google_oauth_authorization_url(
+            client_id, google_oauth_redirect_uri(), state
+        )
+        return redirect(authorization_url)
+
+    @app.route("/oauth/google/callback")
+    def google_oauth_callback():
+        if request.args.get("error"):
+            return "Google authorization failed.", 400
+
+        expected_state = session.pop("google_oauth_state", None)
+        provided_state = request.args.get("state", "")
+        if not expected_state or not secrets.compare_digest(expected_state, provided_state):
+            return "State mismatch -- possible CSRF, please try Sign in with Google again.", 400
+
+        code = request.args.get("code")
+        if not code:
+            return "Missing authorization code.", 400
+
+        try:
+            token_data = google_oauth.exchange_google_oauth_code(cfg(), code, google_oauth_redirect_uri())
+            refresh_token = token_data.get("refresh_token")
+            access_token = token_data.get("access_token")
+            if not refresh_token:
+                raise ValueError("Google did not return a refresh token")
+            if not access_token:
+                raise ValueError("Google did not return an access token")
+            email = google_oauth.get_google_oauth_email(access_token)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as e:
+            core.log(f"Google OAuth2 authorization failed: {e}")
+            return "Google authorization failed. Check OAuth client configuration and redirect URI, then try again.", 400
+
+        config = cfg()
+        config.update({
+            "smtp_auth_method": "oauth2",
+            "smtp_host": "smtp.gmail.com",
+            "smtp_port": 587,
+            "smtp_use_tls": True,
+            "smtp_username": email,
+            "google_oauth_refresh_token": refresh_token,
+            "google_oauth_email": email,
+        })
+        if not config.get("smtp_from"):
+            config["smtp_from"] = email
+        if not config.get("notification_email"):
+            config["notification_email"] = email
+        core.save_config(config)
+        core.log("Connected Gmail notifications via Google OAuth2 / XOAUTH2.")
+        return redirect(url_for("settings"))
+
+    @app.route("/oauth/google/disconnect", methods=["POST"])
+    def google_oauth_disconnect():
+        config = cfg()
+        config.update({
+            "smtp_auth_method": "password",
+            "google_oauth_refresh_token": "",
+            "google_oauth_email": "",
+        })
+        core.save_config(config)
+        core.log("Disconnected Google OAuth2 / XOAUTH2 for Gmail notifications.")
+        return redirect(url_for("settings"))
 
     @app.route("/disconnect", methods=["POST"])
     def disconnect_spotify():

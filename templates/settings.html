@@ -144,15 +144,72 @@
         </div>
       </div>
 
+      <div class="settings-row" style="grid-template-columns: 1fr;">
+        <div class="form-field">
+          <label for="smtp_auth_method">SMTP authentication</label>
+          <select id="smtp_auth_method" name="smtp_auth_method">
+            <option value="password" {% if config.smtp_auth_method != 'oauth2' %}selected{% endif %}>SMTP password</option>
+            <option value="oauth2" {% if config.smtp_auth_method == 'oauth2' %}selected{% endif %}>Google OAuth2 / XOAUTH2</option>
+          </select>
+          <span class="helper-text">Choose Google OAuth2 / XOAUTH2 for Gmail to use Sign in with Google instead of an app password.</span>
+        </div>
+      </div>
+
       <div class="settings-row">
         <div class="form-field">
           <label for="smtp_username">SMTP username</label>
           <input type="text" id="smtp_username" name="smtp_username" value="{{ config.smtp_username }}" placeholder="your Gmail address">
         </div>
         <div class="form-field">
-          <label for="smtp_password">SMTP password / Gmail app password</label>
+          <label for="smtp_password">SMTP password <span class="muted">(other SMTP providers)</span></label>
           <input type="password" id="smtp_password" name="smtp_password" value="{{ config.smtp_password }}" autocomplete="new-password">
-          <span class="helper-text">For Gmail, use an <a href="https://support.google.com/accounts/answer/185833" target="_blank" style="display:inline-flex;align-items:center;gap:0.15rem;">App Password <span class="material-symbols-outlined" style="font-size: 14px;">open_in_new</span></a> (not your normal password).</span>
+          <span class="helper-text">
+            Gmail users should choose Google OAuth2 / XOAUTH2 above. Other SMTP providers may require
+            a provider password or token. Do not use your regular Google password.
+          </span>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="form-field">
+          <label for="google_oauth_client_id">Google OAuth2 client ID</label>
+          <input type="text" id="google_oauth_client_id" name="google_oauth_client_id"
+                 value="{{ config.google_oauth_client_id }}" autocomplete="off">
+          <span class="helper-text">Web application OAuth client from Google Cloud.</span>
+        </div>
+        <div class="form-field">
+          <label for="google_oauth_client_secret">Google OAuth2 client secret</label>
+          <input type="password" id="google_oauth_client_secret" name="google_oauth_client_secret"
+                 value="{{ config.google_oauth_client_secret }}" autocomplete="new-password">
+          <span class="helper-text">Save settings first, then choose Sign in with Google.</span>
+        </div>
+      </div>
+
+      <div class="settings-row" style="grid-template-columns: 1fr;">
+        <div class="form-field">
+          <span class="helper-text">
+            Register this redirect URI in Google Cloud:
+            <code>{{ effective_public_base_url }}/oauth/google/callback</code>
+          </span>
+          <div class="button-row" style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
+            <a class="btn secondary" href="{{ url_for('google_oauth_start') }}" style="text-decoration:none">
+              Sign in with Google
+            </a>
+            {% if config.google_oauth_refresh_token %}
+            <button class="btn secondary" type="submit" formaction="{{ url_for('google_oauth_disconnect') }}">
+              Disconnect Google
+            </button>
+            {% endif %}
+          </div>
+          {% if config.google_oauth_refresh_token %}
+          <span class="helper-text">
+            Connected with Google{% if config.google_oauth_email %} as {{ config.google_oauth_email }}{% endif %}.
+          </span>
+          {% endif %}
+          <span class="helper-text">
+            Google's Gmail scope (<code>https://mail.google.com/</code>) is restricted; production use may require
+            Google verification. Sign in with Google removes the need for an app password.
+          </span>
         </div>
       </div>
 

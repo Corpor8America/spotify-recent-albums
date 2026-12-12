@@ -2,13 +2,16 @@
 
 Backups are plain JSON files matching the on-disk formats written by
 ``JsonFileStore``: ``spotify-state.json`` (a serialized ``State``) and
-``app-config.json`` (a flat settings mapping). Validation happens fully
-in memory; nothing is written unless the payload is safe to restore.
+``app-config.json`` (a flat settings mapping). A combined ZIP backup
+contains both files. Validation happens fully in memory; nothing is
+written unless the payload is safe to restore.
 """
 
+import io
 import json
 import math
 import re
+import zipfile
 
 from .config import default_config
 from .models import State
@@ -286,3 +289,56 @@ def parse_config_backup(raw) -> dict:
 def config_backup(config: dict) -> str:
     """Serialize ``config`` as a downloadable backup document."""
     return json_download(config)
+
+
+# --- combined ZIP ----------------------------------------------------------------
+
+ZIP_STATE_MEMBER = "spotify-state.json"
+ZIP_CONFIG_MEMBER = "app-config.json"
+
+_ZIP_MEMBERS = (ZIP_STATE_MEMBER, ZIP_CONFIG_MEMBER)
+
+
+def zip_backup(state: State, config: dict) -> bytes:
+    """Build a single combined backup archive containing state + settings."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(ZIP_STATE_MEMBER, state_backup(state))
+        archive.writestr(ZIP_CONFIG_MEMBER, config_backup(config))
+    return buffer.getvalue()
+
+
+def parse_zip_backup(raw) -> tuple[State, dict]:
+    """Parse + validate a combined ZIP backup into ``(state, config)``.
+
+    Only the two known member files are read (nothing is extracted).
+    Both payloads are fully validated before anything is returned or
+    saved. Raises ``BackupValidationError``.
+    """
+    if isinstance(raw, bytearray):
+        raw = bytes(raw)
+    if not isinstance(raw, bytes):
+        raise BackupValidationError("file must contain a ZIP backup")
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            names = archive.namelist()
+            for member in _ZIP_MEMBERS:
+                if member not in names:
+                    raise BackupValidationError(
+                        f"ZIP backup must contain {member}"
+                    )
+                if names.count(member) > 1:
+                    raise BackupValidationError(
+                        f"ZIP backup contains duplicate {member}"
+                    )
+            state_raw = archive.read(ZIP_STATE_MEMBER)
+            config_raw = archive.read(ZIP_CONFIG_MEMBER)
+    except BackupValidationError:
+        raise
+    except (OSError, ValueError, KeyError, RuntimeError, NotImplementedError, zipfile.BadZipFile) as e:
+        raise BackupValidationError("file must contain a valid ZIP backup") from e
+
+    restored_state = parse_state_backup(state_raw)
+    restored_config = parse_config_backup(config_raw)
+    return restored_state, restored_config

@@ -112,8 +112,9 @@ Logs are also written to `/data/logs/spotify-recent-albums.log`. The file rolls 
 
 ### State & settings backups
 
-On **Settings**, the **Backup & restore** section can download and re-upload individual JSON backups, which makes it easy to snapshot a configuration or move to a different server:
+On **Settings**, the **Backup & restore** section can download and re-upload backups, which makes it easy to snapshot a configuration or move to a different server:
 
+- **Download full backup / Upload full backup** (`.zip`): one combined archive containing `spotify-state.json` + `app-config.json`. Uploading restores both; cancel any running scan first. The ZIP is validated as a whole before anything is written.
 - **Download state file / Upload state file** (`spotify-state.json`): tracked artists, known albums, include/exclude (manual override) choices, exclusions, scan progress, rate limits, and MusicBrainz cache. Uploading **replaces** the current state with the backup; cancel any running scan first. Restoring state does not rebuild or change your Spotify playlist.
 - **Download settings file / Upload settings file** (`app-config.json`): your full settings. Uploading restores any keys present in the file and leaves keys not present unchanged. A restored cron schedule takes effect after restart; other settings are read for the next scan.
 

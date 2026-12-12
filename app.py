@@ -111,6 +111,19 @@ def _json_attachment(body: str, filename: str):
     )
 
 
+def _zip_attachment(body: bytes, filename: str):
+    """A ZIP download response with attachment disposition + no-store."""
+    return Response(
+        body,
+        mimetype="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 def _read_backup_upload():
     """Return ``(raw_bytes, error)`` for an uploaded backup file field."""
     upload = request.files.get("file")
@@ -232,6 +245,65 @@ def create_app():
         return redirect(url_for("settings"))
 
     # --- Backup & restore ------------------------------------------------------
+
+    @app.route("/settings/backup/download")
+    def backup_download():
+        """Download one combined ZIP backup of state + settings."""
+        payload = core.backup.zip_backup(core.load_state(), cfg())
+        return _zip_attachment(payload, "spotify-recently-released-albums-backup.zip")
+
+    @app.route("/settings/backup/upload", methods=["POST"])
+    def backup_upload():
+        """Restore a combined ZIP backup containing state + settings."""
+        raw, error = _read_backup_upload()
+        if error is not None:
+            return _invalid_backup(error)
+
+        try:
+            restored_state, uploaded_config = core.backup.parse_zip_backup(raw)
+        except core.backup.BackupValidationError as e:
+            core.log(f"Combined backup restore rejected: {e}")
+            return _invalid_backup(str(e))
+
+        # A running scan holds its own in-memory snapshot and would
+        # re-save it over whatever we restore; refuse instead of
+        # restoring into a contested file.
+        if not core.run_lock.acquire(blocking=False):
+            return (
+                "A scan is running -- cancel it or try again once it finishes.",
+                409,
+            )
+        try:
+            current = cfg()
+            previous_config = current.copy()
+            previous_state = core.load_state()
+            restored_config = current.copy()
+            restored_config.update(uploaded_config)
+
+            try:
+                core.save_state(restored_state)
+                core.save_config(restored_config)
+            except OSError as e:
+                core.log(f"Combined backup restore failed to write: {e}")
+                # Best effort rollback so a failed restore does not
+                # silently leave half of the backup applied.
+                try:
+                    core.save_state(previous_state)
+                    core.save_config(previous_config)
+                except OSError as rollback_error:
+                    core.log(f"Combined backup restore rollback failed: {rollback_error}")
+                return "Could not restore backup. Check the server logs for details.", 500
+        finally:
+            core.run_lock.release()
+
+        # Pick up a restored session secret immediately. (A restored
+        # cron schedule applies on restart; per-scan settings are read
+        # fresh for each run.)
+        if restored_config.get("flask_secret_key"):
+            app.secret_key = restored_config["flask_secret_key"]
+
+        core.log("Combined state + settings backup restored.")
+        return redirect(url_for("settings"))
 
     @app.route("/settings/state/download")
     def state_download():

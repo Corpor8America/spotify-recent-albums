@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+import zipfile
 
 import spotify_core as core
 from app import create_app
@@ -67,6 +68,61 @@ def upload_json(client, url, payload, filename="backup.json", raw=None):
     if raw is None:
         raw = payload if isinstance(payload, (bytes, bytearray)) else json.dumps(payload).encode("utf-8")
     return client.post(url, data={"file": (io.BytesIO(bytes(raw)), filename, "application/json")})
+
+
+def make_zip(state_raw, config_raw, state_name=backup.ZIP_STATE_MEMBER, config_name=backup.ZIP_CONFIG_MEMBER):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(state_name, state_raw)
+        archive.writestr(config_name, config_raw)
+    return buffer.getvalue()
+
+
+class CombinedZipBackupTests(unittest.TestCase):
+    def test_roundtrip_and_archive_members(self):
+        original = sample_state()
+        config = {
+            "spotify_client_id": "client-id",
+            "interval_days": 4,
+            "flask_secret_key": "session-secret",
+        }
+        raw = backup.zip_backup(original, config)
+
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            self.assertEqual(set(archive.namelist()), {backup.ZIP_STATE_MEMBER, backup.ZIP_CONFIG_MEMBER})
+
+        restored_state, restored_config = backup.parse_zip_backup(raw)
+        self.assertEqual(restored_state.to_dict(), original.to_dict())
+        self.assertEqual(restored_config, config)
+
+    def test_rejects_invalid_archive_or_member_payloads(self):
+        valid_state = backup.state_backup(sample_state())
+        valid_config = backup.config_backup({"interval_days": 3})
+        bad_archives = [
+            b"",
+            b"not a zip",
+            make_zip(valid_state, valid_config, state_name="wrong-state.json"),
+            make_zip(valid_state, valid_config, config_name="wrong-config.json"),
+            make_zip(b"not json", valid_config),
+            make_zip(valid_state, b"not json"),
+            make_zip(valid_state, backup.config_backup({"interval_days": 0})),
+            make_zip(backup.state_backup(State()).encode("utf-8") + b"x", valid_config),
+        ]
+        for raw in bad_archives:
+            with self.subTest(raw=raw[:50]), self.assertRaises(backup.BackupValidationError):
+                backup.parse_zip_backup(raw)
+
+    def test_rejects_duplicate_members(self):
+        valid_state = backup.state_backup(State())
+        valid_config = backup.config_backup({})
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(backup.ZIP_STATE_MEMBER, valid_state)
+            archive.writestr(backup.ZIP_STATE_MEMBER, valid_state)
+            archive.writestr(backup.ZIP_CONFIG_MEMBER, valid_config)
+
+        with self.assertRaises(backup.BackupValidationError):
+            backup.parse_zip_backup(buffer.getvalue())
 
 
 class StateBackupParsingTests(unittest.TestCase):
@@ -221,6 +277,79 @@ class BackupRouteTests(ContextTestCase):
         self.app = create_app()
         self.app.config["TESTING"] = True
         self.client = self.app.test_client()
+
+    # --- combined ZIP -----------------------------------------------------------
+
+    def test_full_backup_download_upload_roundtrip(self):
+        original_state = sample_state()
+        core.save_state(original_state)
+        original_config = core.load_config()
+        original_config["spotify_client_id"] = "restored-client-id"
+        original_config["interval_days"] = 4
+        original_config["flask_secret_key"] = "restored-secret"
+        core.save_config(original_config)
+
+        download = self.client.get("/settings/backup/download")
+
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download.mimetype, "application/zip")
+        disposition = download.headers["Content-Disposition"]
+        self.assertIn("attachment", disposition)
+        self.assertIn(".zip", disposition)
+        self.assertEqual(download.headers["Cache-Control"], "no-store")
+        self.assertEqual(download.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(download.data[:2], b"PK")
+
+        core.save_state(State())
+        changed_config = core.load_config()
+        changed_config["spotify_client_id"] = "changed"
+        changed_config["interval_days"] = 99
+        core.save_config(changed_config)
+
+        response = self.client.post(
+            "/settings/backup/upload",
+            data={"file": (io.BytesIO(download.data), "backup.zip", "application/zip")},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(core.load_state().to_dict(), original_state.to_dict())
+        loaded_config = core.load_config()
+        self.assertEqual(loaded_config["spotify_client_id"], "restored-client-id")
+        self.assertEqual(loaded_config["interval_days"], 4)
+        self.assertEqual(loaded_config["flask_secret_key"], "restored-secret")
+        self.assertEqual(self.app.secret_key, "restored-secret")
+
+    def test_full_backup_upload_rejects_invalid_without_changing_anything(self):
+        original_state = sample_state()
+        core.save_state(original_state)
+        original_config = core.load_config()
+        before_state = core.load_state().to_dict()
+        before_config = original_config.copy()
+
+        # Valid state member + invalid settings member must reject the whole ZIP.
+        raw = make_zip(
+            backup.state_backup(original_state),
+            backup.config_backup({"interval_days": 0}),
+        )
+        response = upload_json(self.client, "/settings/backup/upload", raw, raw=raw, filename="backup.zip")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b"Invalid backup", response.data)
+        self.assertEqual(core.load_state().to_dict(), before_state)
+        self.assertEqual(core.load_config(), before_config)
+
+    def test_full_backup_upload_requires_file(self):
+        response = self.client.post("/settings/backup/upload", data={})
+        self.assertEqual(response.status_code, 400)
+
+    def test_full_backup_upload_refused_while_scan_running(self):
+        raw = backup.zip_backup(sample_state(), core.load_config())
+        self.assertTrue(core.run_lock.acquire(blocking=False))
+        try:
+            response = upload_json(self.client, "/settings/backup/upload", raw, raw=raw, filename="backup.zip")
+        finally:
+            core.run_lock.release()
+        self.assertEqual(response.status_code, 409)
 
     # --- state -----------------------------------------------------------------
 
@@ -449,6 +578,8 @@ class BackupRouteTests(ContextTestCase):
         page = response.get_data(as_text=True)
         self.assertIn("Backup", page)
         self.assertIn("Restore", page)
+        self.assertIn("/settings/backup/download", page)
+        self.assertIn("/settings/backup/upload", page)
         self.assertIn("/settings/state/download", page)
         self.assertIn("/settings/state/upload", page)
         self.assertIn("/settings/config/download", page)

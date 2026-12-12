@@ -5,12 +5,16 @@ import unittest
 from pathlib import Path
 
 from spotify_core.logging import (
+    LOG_FILENAME,
     clear_logs,
     configure_logging,
     get_log_file_path,
+    get_log_retention_days,
     get_persisted_logs,
     get_recent_logs,
+    list_log_files,
     log,
+    read_log_file,
     reset_logging,
 )
 
@@ -72,6 +76,108 @@ class LogTests(unittest.TestCase):
         ]
         self.assertEqual(len(file_handlers), 1)
         self.assertEqual(file_handlers[0].backupCount, 7)
+        self.assertEqual(get_log_retention_days(), 7)
+
+
+class PastLogsTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.log_dir = Path(self._tmp.name)
+        reset_logging()
+        configure_logging(log_dir=self.log_dir)
+        clear_logs()
+
+    def tearDown(self):
+        reset_logging()
+        self._tmp.cleanup()
+
+    def _write(self, name, text="past log\n"):
+        path = self.log_dir / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_lists_current_and_rotated_logs_newest_first(self):
+        log("today")
+        self._write(f"{LOG_FILENAME}.2026-12-09", "older\n")
+        self._write(f"{LOG_FILENAME}.2026-12-10", "newer\n")
+        self._write("unrelated.log", "noise\n")
+        self._write(f"{LOG_FILENAME}.bak", "noise\n")
+        self._write(f"{LOG_FILENAME}.2026-12-10.txt", "noise\n")
+
+        files = list_log_files()
+        names = [f["name"] for f in files]
+
+        self.assertEqual(names[0], LOG_FILENAME)
+        self.assertTrue(files[0]["is_current"])
+        self.assertEqual(
+            [n for n in names if n != LOG_FILENAME],
+            [f"{LOG_FILENAME}.2026-12-10", f"{LOG_FILENAME}.2026-12-09"],
+        )
+        rotated = files[1]
+        self.assertEqual(rotated["date"], "2026-12-10")
+        self.assertFalse(rotated["is_current"])
+        self.assertGreater(rotated["size_bytes"], 0)
+        self.assertTrue(rotated["size_display"])
+        self.assertTrue(rotated["modified_display"].endswith("UTC"))
+        self.assertNotIn("unrelated.log", names)
+
+    def test_list_log_files_empty_directory(self):
+        self.assertEqual(list_log_files(), [])
+        # The current file is only listed once it exists on disk.
+        log("hello")
+        self.assertTrue(any(f["name"] == LOG_FILENAME for f in list_log_files()))
+
+    def test_read_rotated_log_file(self):
+        self._write(f"{LOG_FILENAME}.2026-12-10", "line from yesterday\n")
+        self.assertEqual(
+            read_log_file(f"{LOG_FILENAME}.2026-12-10"), "line from yesterday\n")
+
+    def test_read_current_log_file(self):
+        log("current message")
+        contents = read_log_file(LOG_FILENAME)
+        self.assertIsNotNone(contents)
+        self.assertIn("current message", contents)
+
+    def test_read_log_file_rejects_unknown_and_unsafe_names(self):
+        self._write(f"{LOG_FILENAME}.2026-12-10", "secret\n")
+        bad_names = [
+            "",
+            ".",
+            "..",
+            "spotify-recent-albums.log.",
+            f"{LOG_FILENAME}.2026-12-10.txt",
+            f"{LOG_FILENAME}.2026-12-1",
+            f"{LOG_FILENAME}.2026-12-10/..",
+            f"{LOG_FILENAME}/..",
+            f"../{LOG_FILENAME}",
+            f"{LOG_FILENAME}/../{LOG_FILENAME}",
+            f".\\{LOG_FILENAME}",
+            f"{LOG_FILENAME}\\..",
+            f"{LOG_FILENAME}.2026-12-10\\..",
+            "unrelated.log",
+            LOG_FILENAME + ".2026-12-10\x00",
+            None,
+            123,
+        ]
+        for name in bad_names:
+            self.assertIsNone(read_log_file(name), repr(name))
+
+    def test_read_missing_rotated_log_file_returns_none(self):
+        self.assertIsNone(read_log_file(f"{LOG_FILENAME}.2026-12-10"))
+
+    def test_symlinked_log_files_are_ignored(self):
+        outside = self.log_dir.parent / "outside-secret.txt"
+        outside.write_text("secret\n", encoding="utf-8")
+        name = f"{LOG_FILENAME}.2026-12-10"
+        try:
+            (self.log_dir / name).symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks not permitted on this platform")
+        self.assertIsNone(read_log_file(name))
+        self.assertNotIn(name, [f["name"] for f in list_log_files()])
+
+    def test_retention_defaults_to_14_days(self):
+        self.assertEqual(get_log_retention_days(), 14)
 
 
 if __name__ == "__main__":

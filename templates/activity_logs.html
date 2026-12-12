@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header"><span class="material-symbols-outlined">folder_open</span> Past logs</div>
+  <div class="card-body">
+    <p class="muted" style="margin-bottom: 1rem;">
+      Logs are written to a new daily file at midnight (UTC).
+      {% if retention_days %}
+        Up to {{ retention_days }} rotated daily backup{{ 's' if retention_days != 1 else '' }} plus the current file
+        are kept on disk; older files are removed automatically.
+      {% else %}
+        Rotated backups are kept on disk; older files are removed automatically.
+      {% endif %}
+      {% if not file_logging_enabled %}File logging is currently disabled; only logs written to disk are shown.{% endif %}
+    </p>
+    <div class="button-row">
+      <a class="btn small secondary" href="{{ url_for('activity') }}">
+        <span class="material-symbols-outlined" style="font-size: 14px;">arrow_back</span> Back to activity
+      </a>
+    </div>
+    <div class="table-container" style="margin-top: 1rem;">
+      <table class="logs-table">
+        <thead>
+          <tr>
+            <th>File</th>
+            <th>Day</th>
+            <th>Size</th>
+            <th>Last updated</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in files %}
+          <tr>
+            <td><code>{{ f.name }}</code></td>
+            <td class="muted">
+              {% if f.is_current %}Current (today){% else %}{{ f.date }}{% endif %}
+            </td>
+            <td class="muted">{{ f.size_display }}</td>
+            <td class="muted">{{ f.modified_display }}</td>
+            <td>
+              <a class="btn small secondary" href="{{ url_for('activity_logs_view', name=f.name) }}">
+                <span class="material-symbols-outlined" style="font-size: 14px;">visibility</span> View
+              </a>
+              <a class="btn small secondary" href="{{ url_for('activity_logs_download', name=f.name) }}" download>
+                <span class="material-symbols-outlined" style="font-size: 14px;">download</span> Download
+              </a>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5" class="muted" style="text-align: center;">No log files on disk yet.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<p class="footer-text">version {{ version }}</p>
+{% endblock %}

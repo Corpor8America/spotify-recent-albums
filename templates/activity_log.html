@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header"><span class="material-symbols-outlined">description</span> {{ name }}</div>
+  <div class="card-body">
+    <div class="button-row">
+      <a class="btn small secondary" href="{{ url_for('activity_logs') }}">
+        <span class="material-symbols-outlined" style="font-size: 14px;">arrow_back</span> Back to past logs
+      </a>
+      <a class="btn small secondary" href="{{ url_for('activity_logs_download', name=name) }}" download>
+        <span class="material-symbols-outlined" style="font-size: 14px;">download</span> Download
+      </a>
+    </div>
+    <pre class="log-view" id="log-view">{% if content %}{{ content }}{% else %}(empty log file){% endif %}</pre>
+  </div>
+</div>
+<p class="footer-text">version {{ version }}</p>
+{% endblock %}

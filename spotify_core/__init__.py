@@ -13,7 +13,7 @@ functions directly or install it with ``set_context``.
 
 import threading
 
-from . import artists, auth, api, config, filters, musicbrainz, playlists, reports, scan, state
+from . import artists, auth, api, backup, config, filters, musicbrainz, playlists, reports, scan, state
 from .api import (
     ALBUM_TRACKS_CATEGORY,
     ARTIST_ALBUMS_CATEGORY,
@@ -110,6 +110,7 @@ __all__ = [
     "ReauthenticationRequired", "ConfigError", "NotFoundError",
     "RateLimiter", "run_lock", "reorder_lock",
     "get_context", "set_context", "configure_logging", "reset_logging",
+    "backup",
 ]
 
 

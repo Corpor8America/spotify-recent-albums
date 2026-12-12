@@ -110,6 +110,17 @@ The application stores its data under `/data` in the container. The Docker Compo
 
 Logs are also written to `/data/logs/spotify-recent-albums.log`. The file rolls over at midnight (UTC) and the last 14 daily files are kept, so a restart or redeploy no longer loses recent history. Set `LOG_RETENTION_DAYS` to change the retention window, or `LOG_TO_FILE=false` to disable file logging and rely on `docker logs` only. The Activity page's **Download detailed logs** button returns the current persistent log.
 
+### State & settings backups
+
+On **Settings**, the **Backup & restore** section can download and re-upload individual JSON backups, which makes it easy to snapshot a configuration or move to a different server:
+
+- **Download state file / Upload state file** (`spotify-state.json`): tracked artists, known albums, include/exclude (manual override) choices, exclusions, scan progress, rate limits, and MusicBrainz cache. Uploading **replaces** the current state with the backup; cancel any running scan first. Restoring state does not rebuild or change your Spotify playlist.
+- **Download settings file / Upload settings file** (`app-config.json`): your full settings. Uploading restores any keys present in the file and leaves keys not present unchanged. A restored cron schedule takes effect after restart; other settings are read for the next scan.
+
+State backups contain no account secrets. **Settings backups contain secrets** (Spotify client secret, SMTP password, session secret, and any other stored credentials); store them safely. Backups are validated before anything is written, and invalid files are rejected without changing current data.
+
+Spotify authorization is stored separately in `spotify-token.json` and is **not** included in these backups. On a new server, reconnect Spotify, or copy `spotify-token.json` along with `spotify-state.json` and `app-config.json` (or restore it through your usual volume backup); update your public base URL in Spotify's dashboard if it differs.
+
 Back up the production data volume with:
 
 ```bash

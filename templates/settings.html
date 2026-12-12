@@ -188,6 +188,59 @@
     </div>
   </form>
 
+  <!-- Backup & restore -->
+  <div class="settings-group" style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--md-sys-color-surface-variant);">
+    <h3><span class="material-symbols-outlined" style="font-size: 18px; vertical-align: middle; margin-right: 0.25rem;">backup</span> Backup &amp; restore</h3>
+    <p class="muted" style="margin-bottom: 1rem;">
+      Download a copy of your state (tracked artists, known albums, include/exclude choices, exclusions, scan progress)
+      and your settings, or restore them from a backup &mdash; for example when moving to a different server.
+      Backup files are plain JSON. <strong>Settings backups contain secrets</strong> (Spotify client secret,
+      SMTP password, session secret); store them safely.
+      Restoring a state backup replaces your current state; restoring settings keeps any keys not present in the file.
+      A restored cron schedule takes effect after restart. Spotify authorization is stored separately and is not
+      included; reconnect Spotify on the new server.
+    </p>
+
+    <div class="button-row" style="margin-bottom: 0.5rem;">
+      <a class="btn secondary" href="{{ url_for('state_download') }}" style="text-decoration:none">
+        <span class="material-symbols-outlined">download</span> Download state file
+      </a>
+      <a class="btn secondary" href="{{ url_for('config_download') }}" style="text-decoration:none">
+        <span class="material-symbols-outlined">download</span> Download settings file
+      </a>
+    </div>
+
+    <form method="post" action="{{ url_for('state_upload') }}" enctype="multipart/form-data"
+          onsubmit="return confirm('Replace current albums, artist history, include/exclude choices, exclusions, and scan state with this backup?');"
+          style="margin-top: 1rem;">
+      <div class="form-field">
+        <label for="state_backup_file">Restore state backup</label>
+        <input type="file" id="state_backup_file" name="file" accept=".json,application/json" required>
+        <span class="helper-text">Upload a <code>spotify-state.json</code> backup. No scan may be running.</span>
+      </div>
+      <div class="button-row" style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
+        <button class="btn danger" type="submit">
+          <span class="material-symbols-outlined">upload</span> Upload state file
+        </button>
+      </div>
+    </form>
+
+    <form method="post" action="{{ url_for('config_upload') }}" enctype="multipart/form-data"
+          onsubmit="return confirm('Restore settings from this backup? Values in the file will overwrite current settings.');"
+          style="margin-top: 1rem;">
+      <div class="form-field">
+        <label for="config_backup_file">Restore settings backup</label>
+        <input type="file" id="config_backup_file" name="file" accept=".json,application/json" required>
+        <span class="helper-text">Upload an <code>app-config.json</code> backup.</span>
+      </div>
+      <div class="button-row" style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
+        <button class="btn danger" type="submit">
+          <span class="material-symbols-outlined">upload</span> Upload settings file
+        </button>
+      </div>
+    </form>
+  </div>
+
   {% if connected %}
   <div class="settings-group" style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--md-sys-color-surface-variant);">
     <h3><span class="material-symbols-outlined" style="font-size: 18px; vertical-align: middle; margin-right: 0.25rem;">link_off</span> Spotify connection</h3>

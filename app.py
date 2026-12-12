@@ -98,6 +98,38 @@ def format_rate_limit_until(ts):
     return f"{until.strftime('%Y-%m-%d %I:%M:%S %p')} ({relative})"
 
 
+def _json_attachment(body: str, filename: str):
+    """A JSON download response with attachment disposition + no-store."""
+    return Response(
+        body,
+        mimetype="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def _read_backup_upload():
+    """Return ``(raw_bytes, error)`` for an uploaded backup file field."""
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return None, "choose a JSON backup file to upload"
+    try:
+        raw = upload.read()
+    except OSError as e:
+        core.log(f"Could not read uploaded backup: {e}")
+        return None, "could not read the uploaded file"
+    if not raw:
+        return None, "uploaded file is empty"
+    return raw, None
+
+
+def _invalid_backup(message, status=400):
+    return f"Invalid backup: {message}", status
+
+
 def _format_last_checked(iso_str):
     try:
         dt = datetime.fromisoformat(iso_str)
@@ -197,6 +229,81 @@ def create_app():
         if not ok:
             status = 400 if error == "Not connected to Spotify" else 500
             return error, status
+        return redirect(url_for("settings"))
+
+    # --- Backup & restore ------------------------------------------------------
+
+    @app.route("/settings/state/download")
+    def state_download():
+        """Download a backup of the persisted scan/album state file."""
+        payload = core.backup.state_backup(core.load_state())
+        return _json_attachment(payload, "spotify-state.json")
+
+    @app.route("/settings/state/upload", methods=["POST"])
+    def state_upload():
+        """Restore persisted scan/album state from an uploaded backup."""
+        raw, error = _read_backup_upload()
+        if error is not None:
+            return _invalid_backup(error)
+
+        try:
+            restored = core.backup.parse_state_backup(raw)
+        except core.backup.BackupValidationError as e:
+            core.log(f"State restore rejected: {e}")
+            return _invalid_backup(str(e))
+
+        # A running scan holds its own in-memory snapshot and would
+        # re-save it over (or read from) whatever we restore; refuse
+        # instead of restoring into a contested file.
+        if not core.run_lock.acquire(blocking=False):
+            return (
+                "A scan is running -- cancel it or try again once it finishes.",
+                409,
+            )
+        try:
+            core.save_state(restored)
+        except OSError as e:
+            core.log(f"State restore failed to write: {e}")
+            return "Could not restore backup. Check the server logs for details.", 500
+        finally:
+            core.run_lock.release()
+
+        core.log("State backup restored.")
+        return redirect(url_for("settings"))
+
+    @app.route("/settings/config/download")
+    def config_download():
+        """Download a backup of the full settings (app-config) file."""
+        return _json_attachment(core.backup.config_backup(cfg()), "app-config.json")
+
+    @app.route("/settings/config/upload", methods=["POST"])
+    def config_upload():
+        """Restore settings from an uploaded backup (merged over current)."""
+        raw, error = _read_backup_upload()
+        if error is not None:
+            return _invalid_backup(error)
+
+        try:
+            uploaded = core.backup.parse_config_backup(raw)
+        except core.backup.BackupValidationError as e:
+            core.log(f"Configuration restore rejected: {e}")
+            return _invalid_backup(str(e))
+
+        current = cfg()
+        current.update(uploaded)
+        try:
+            core.save_config(current)
+        except OSError as e:
+            core.log(f"Configuration restore failed to write: {e}")
+            return "Could not restore backup. Check the server logs for details.", 500
+
+        # Pick up a restored session secret immediately. (A restored
+        # cron schedule applies on restart; per-scan settings are read
+        # fresh for each run.)
+        if current.get("flask_secret_key"):
+            app.secret_key = current["flask_secret_key"]
+
+        core.log("Settings backup restored.")
         return redirect(url_for("settings"))
 
     # --- Dashboard ---------------------------------------------------------------

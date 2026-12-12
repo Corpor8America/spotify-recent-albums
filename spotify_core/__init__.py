@@ -74,10 +74,14 @@ from .filters import (
 from .logging import (
     clear_logs,
     configure_logging,
+    get_log_dir,
     get_log_file_path,
+    get_log_retention_days,
     get_persisted_logs,
     get_recent_logs,
+    list_log_files,
     log,
+    read_log_file,
     reset_logging,
 )
 from .models import Album, Artist, MusicBrainzAlbum, ScanProgress, State

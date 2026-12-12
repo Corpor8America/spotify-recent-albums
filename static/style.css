@@ -731,3 +731,20 @@ tr:hover td {
     display: none;
   }
 }
+
+/* Past logs - full-file view */
+.log-view {
+  margin-top: 1rem;
+  padding: 1rem;
+  background-color: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  border: 1px solid var(--md-sys-color-surface-variant);
+  border-radius: 12px;
+  font-family: "Cascadia Code", Consolas, Menlo, monospace;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 70vh;
+  overflow: auto;
+}

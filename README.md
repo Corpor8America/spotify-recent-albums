@@ -108,7 +108,7 @@ The app needs a configured Spotify playlist to write playlist changes. Leaving t
 
 The application stores its data under `/data` in the container. The Docker Compose deployments mount this directory to a named volume, so data survives container replacement and upgrades as long as the volume is retained.
 
-Logs are also written to `/data/logs/spotify-recent-albums.log`. The file rolls over at midnight (UTC) and the last 14 daily files are kept, so a restart or redeploy no longer loses recent history. Set `LOG_RETENTION_DAYS` to change the retention window, or `LOG_TO_FILE=false` to disable file logging and rely on `docker logs` only. The Activity page's **Download detailed logs** button returns the current persistent log.
+Logs are also written to `/data/logs/spotify-recent-albums.log`. The file rolls over at midnight (UTC) and the last 14 daily files are kept, so a restart or redeploy no longer loses recent history. Set `LOG_RETENTION_DAYS` to change the retention window, or `LOG_TO_FILE=false` to disable file logging and rely on `docker logs` only. The Activity page's **Download detailed logs** button returns the current persistent log, and **Past logs** lists every retained daily file so you can view or download logs from previous days.
 
 Back up the production data volume with:
 

@@ -60,6 +60,95 @@ class AppRoutesTests(ContextTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/settings", response.location)
 
+    # --- past logs -----------------------------------------------------------
+
+    def test_activity_page_links_to_past_logs(self):
+        response = self.client.get("/activity")
+        self.assertIn(b"Past logs", response.data)
+        self.assertIn(b"/activity/logs", response.data)
+
+    def test_activity_logs_lists_current_and_rotated_files(self):
+        core.log("something in today's log")
+        log_dir = core.get_log_dir()
+        rotated_name = "spotify-recent-albums.log.2026-12-10"
+        (log_dir / rotated_name).write_text("yesterday's entry\n", encoding="utf-8")
+
+        response = self.client.get("/activity/logs")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Past logs", response.data)
+        self.assertIn(b"spotify-recent-albums.log", response.data)
+        self.assertIn(rotated_name.encode(), response.data)
+        self.assertIn(b"2026-12-10", response.data)
+
+    def test_activity_logs_view_shows_file_contents(self):
+        core.log("something in today's log")
+        log_dir = core.get_log_dir()
+        rotated_name = "spotify-recent-albums.log.2026-12-10"
+        (log_dir / rotated_name).write_text(
+            "past day message\nanother line\n", encoding="utf-8")
+
+        current = self.client.get("/activity/logs/spotify-recent-albums.log")
+        past = self.client.get(f"/activity/logs/{rotated_name}")
+
+        self.assertEqual(current.status_code, 200)
+        self.assertIn(b"something in today&#39;s log", current.data)
+        self.assertEqual(past.status_code, 200)
+        self.assertIn(b"past day message", past.data)
+        self.assertIn(b"another line", past.data)
+        self.assertIn(rotated_name.encode(), past.data)
+
+    def test_activity_logs_view_escapes_content(self):
+        core.log("x")  # ensure log dir exists
+        log_dir = core.get_log_dir()
+        (log_dir / "spotify-recent-albums.log.2026-12-10").write_text(
+            "<script>alert(1)</script>\n", encoding="utf-8")
+        response = self.client.get("/activity/logs/spotify-recent-albums.log.2026-12-10")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"<script>alert(1)</script>", response.data)
+        self.assertIn(b"&lt;script&gt;", response.data)
+
+    def test_activity_logs_view_unknown_or_unsafe_names_404(self):
+        for name in (
+            "nope",
+            "unrelated.log",
+            "spotify-recent-albums.log.2026-12-10.txt",
+            "spotify-recent-albums.log.2026-12-10%2F..",
+            "..",
+            "..%2Fspotify-recent-albums.log",
+            "spotify-recent-albums.log.2026-12-10",
+        ):
+            response = self.client.get(f"/activity/logs/{name}")
+            self.assertEqual(response.status_code, 404, name)
+
+    def test_activity_logs_download_rotated_file(self):
+        log_dir = core.get_log_dir()
+        core.log("x")  # ensure log dir exists
+        name = "spotify-recent-albums.log.2026-12-10"
+        (log_dir / name).write_text("past day contents\n", encoding="utf-8")
+
+        response = self.client.get(f"/activity/logs/{name}/download")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "text/plain")
+        self.assertIn(b"past day contents", response.data)
+        disposition = response.headers.get("Content-Disposition", "")
+        self.assertIn("attachment", disposition)
+        self.assertIn(name, disposition)
+        self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+
+    def test_activity_logs_download_unknown_name_404(self):
+        response = self.client.get("/activity/logs/nope/download")
+        self.assertEqual(response.status_code, 404)
+
+    def test_activity_logs_redirects_when_not_configured(self):
+        self.write_config({"spotify_client_id": "", "spotify_client_secret": ""})
+        for path in ("/activity/logs", "/activity/logs/nope", "/activity/logs/nope/download"):
+            response = self.client.get(path, follow_redirects=False)
+            self.assertEqual(response.status_code, 302, path)
+            self.assertIn("/settings", response.location)
+
     def test_dashboard_shows_not_connected_when_no_token(self):
         response = self.client.get("/")
         self.assertIn(b"Not connected", response.data)

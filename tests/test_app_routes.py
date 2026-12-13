@@ -196,6 +196,20 @@ class AppRoutesTests(ContextTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Settings", response.data)
 
+    def test_settings_offers_google_oauth2_xoauth2_instead_of_gmail_app_passwords(self):
+        response = self.client.get("/settings")
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertNotIn("Gmail app password", page)
+        self.assertNotIn("support.google.com/accounts/answer/185833", page)
+        self.assertIn("Sign in with Google", page)
+        self.assertIn("Google OAuth2 / XOAUTH2", page)
+        self.assertIn("Google OAuth2 client ID", page)
+        self.assertIn("Google OAuth2 client secret", page)
+        self.assertIn("/oauth/google/callback", page)
+        self.assertIn("https://mail.google.com/", page)
+        self.assertIn("Do not use your regular Google password", page)
+
     def test_settings_post_redirects(self):
         response = self.client.post("/settings", data={
             "spotify_client_id": "new_id",

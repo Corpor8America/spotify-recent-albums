@@ -79,6 +79,12 @@ Spotify refresh tokens expire six months after the original authorization. The d
 
 To remove the connection, use **Disconnect Spotify** in Settings. This deletes the stored refresh token, tracked artist and album state, and playlist target from the app. It does not delete the Spotify playlist itself.
 
+## Configure email notifications
+
+When Spotify re-authentication is required, the app can send an email. Choose **SMTP password** for SMTP providers that use passwords or provider-issued tokens, or **Google OAuth2 / XOAUTH2** to connect Gmail with **Sign in with Google** instead of an app password. Do not use a regular Google password.
+
+Google OAuth2 requires a Google Cloud web application, an authorized redirect URI, and Google verification for production use of Gmail's restricted scope. See [Gmail notifications with Google OAuth2 / XOAUTH2](docs/google-oauth2-gmail.md).
+
 ## Configure scanning
 
 The Settings page controls the scan and synchronization behavior:

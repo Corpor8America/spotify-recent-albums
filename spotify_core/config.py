@@ -29,6 +29,11 @@ def default_config():
         "smtp_password": os.environ.get("SMTP_PASSWORD", ""),
         "smtp_from": os.environ.get("SMTP_FROM", ""),
         "smtp_use_tls": os.environ.get("SMTP_USE_TLS", "true").lower() == "true",
+        "smtp_auth_method": os.environ.get("SMTP_AUTH_METHOD", "password"),
+        "google_oauth_client_id": os.environ.get("GOOGLE_OAUTH_CLIENT_ID", ""),
+        "google_oauth_client_secret": os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", ""),
+        "google_oauth_refresh_token": os.environ.get("GOOGLE_OAUTH_REFRESH_TOKEN", ""),
+        "google_oauth_email": os.environ.get("GOOGLE_OAUTH_EMAIL", ""),
     }
 
 

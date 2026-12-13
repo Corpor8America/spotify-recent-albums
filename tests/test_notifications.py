@@ -23,6 +23,17 @@ class NotificationConfigTests(unittest.TestCase):
             "smtp_password": "app-password",
         }))
 
+    def test_is_notification_configured_oauth2_without_smtp_password(self):
+        self.assertTrue(notifications.is_notification_configured({
+            "notification_email": "me@example.com",
+            "smtp_host": "smtp.gmail.com",
+            "smtp_username": "me@example.com",
+            "smtp_auth_method": "oauth2",
+            "google_oauth_client_id": "client-id",
+            "google_oauth_client_secret": "client-secret",
+            "google_oauth_refresh_token": "refresh-token",
+        }))
+
 
 class NotifyTokenExpiredTests(ContextTestCase):
     def _configured(self):
@@ -123,6 +134,40 @@ class SendEmailTests(unittest.TestCase):
         smtp_cls.assert_called_once_with("smtp.gmail.com", 465, timeout=30)
         smtp.login.assert_called_once_with("bot@gmail.com", "app-password")
         smtp.send_message.assert_called_once()
+
+    def test_send_email_uses_google_oauth2_xoauth2(self):
+        config = {
+            "notification_email": "me@example.com",
+            "smtp_host": "smtp.gmail.com",
+            "smtp_port": 587,
+            "smtp_username": "bot@gmail.com",
+            "smtp_from": "bot@gmail.com",
+            "smtp_auth_method": "oauth2",
+            "google_oauth_client_id": "client-id",
+            "google_oauth_client_secret": "client-secret",
+            "google_oauth_refresh_token": "refresh-token",
+            "smtp_use_tls": True,
+        }
+        smtp = MagicMock()
+        with patch("spotify_core.notifications.smtplib.SMTP", return_value=smtp) as smtp_cls:
+            smtp.__enter__.return_value = smtp
+            with patch("spotify_core.notifications.refresh_google_oauth_access_token", return_value="access-token"):
+                notifications.send_email(config, "Subject", "Body")
+
+        smtp_cls.assert_called_once_with("smtp.gmail.com", 587, timeout=30)
+        smtp.starttls.assert_called_once()
+        smtp.login.assert_not_called()
+        mechanism, authobject = smtp.auth.call_args.args
+        self.assertEqual(mechanism, "XOAUTH2")
+        self.assertEqual(
+            authobject(None),
+            "user=bot@gmail.com\x01auth=Bearer access-token\x01\x01",
+        )
+        self.assertEqual(authobject(b'{"status":"400"}'), "")
+        smtp.send_message.assert_called_once()
+        msg = smtp.send_message.call_args.args[0]
+        self.assertEqual(msg["From"], "bot@gmail.com")
+        self.assertEqual(msg["To"], "me@example.com")
 
 
 class AuthNotificationIntegrationTests(ContextTestCase):
